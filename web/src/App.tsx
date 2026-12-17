@@ -746,7 +746,16 @@ export function App() {
 
       {verified && (
         <main className="pb-16">
-          {!extSnap.hasInstalled ? (
+          {!extSnap.ready ? (
+            <div className="mx-auto max-w-7xl space-y-8 px-4 py-6 sm:px-6">
+              <div className="h-72 animate-pulse rounded-3xl border-2 border-[#e6dcc8] bg-white" />
+              <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-6">
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <div key={i} className="aspect-[3/4] animate-pulse rounded-2xl border-2 border-[#e6dcc8] bg-white" />
+                ))}
+              </div>
+            </div>
+          ) : !extSnap.hasInstalled ? (
             <section className="mx-auto max-w-3xl px-4 py-10 sm:px-6">
               <div className="retro-panel space-y-6 rounded-3xl bg-gradient-to-br from-[#ffe5ec] via-[#fff9ee] to-[#dff5ff] p-6 text-center sm:p-10">
                 <img

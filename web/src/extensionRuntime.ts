@@ -64,7 +64,7 @@ export interface InstalledPackage {
   version: string;
   sourcesCount?: number;
   entry: string;
-  code: string;
+  code?: string;
   installedAt: number;
 }
 
@@ -74,6 +74,14 @@ export interface HostFetchResult {
   url: string;
   headers: Record<string, string>;
   body: string;
+}
+
+interface RustStoreSnapshot {
+  repos: InstalledRepo[];
+  packages: InstalledPackage[];
+  hasInstalled: boolean;
+  labels: Record<string, string>;
+  cachedHome?: HomeResponse | null;
 }
 
 export const isTauriApp = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -123,7 +131,6 @@ export async function hostHttpFetch(
     });
   }
 
-  // Dev / standalone browser server relay
   const res = await fetch('/api/ext-fetch', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -135,9 +142,7 @@ export async function hostHttpFetch(
       timeoutMs: init?.timeoutMs || 15000
     })
   });
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status}`);
-  }
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return (await res.json()) as HostFetchResult;
 }
 
@@ -155,15 +160,18 @@ async function registerHostOrigins(origins: Record<string, string>) {
 }
 
 // --- Storage & Subscription Store ---
-let reposState: InstalledRepo[] = readRepos();
-let pkgsState: InstalledPackage[] = readPackages(reposState);
+let reposState: InstalledRepo[] = isTauriApp() ? [] : readBrowserRepos();
+let pkgsState: InstalledPackage[] = isTauriApp() ? [] : readBrowserPackages(reposState);
+let labelsState: Record<string, string> = {};
+let rustCachedHome: HomeResponse | null = null;
+let storeReady = !isTauriApp();
 const subs = new Set<() => void>();
 
 function notify() {
   for (const cb of subs) cb();
 }
 
-function readRepos(): InstalledRepo[] {
+function readBrowserRepos(): InstalledRepo[] {
   try {
     const raw = localStorage.getItem(REPOS_KEY);
     return raw ? (JSON.parse(raw) as InstalledRepo[]) : [];
@@ -172,14 +180,14 @@ function readRepos(): InstalledRepo[] {
   }
 }
 
-function writeRepos(next: InstalledRepo[]) {
+function writeBrowserRepos(next: InstalledRepo[]) {
   reposState = next;
   try {
     localStorage.setItem(REPOS_KEY, JSON.stringify(next));
   } catch {}
 }
 
-function readPackages(repos: InstalledRepo[]): InstalledPackage[] {
+function readBrowserPackages(repos: InstalledRepo[]): InstalledPackage[] {
   const out: InstalledPackage[] = [];
   const seen = new Set<string>();
   for (const r of repos) {
@@ -199,22 +207,57 @@ export interface ExtensionSnapshot {
   repos: InstalledRepo[];
   packages: InstalledPackage[];
   hasInstalled: boolean;
+  ready: boolean;
 }
 
 let snapshot: ExtensionSnapshot = {
   repos: reposState,
   packages: pkgsState,
-  hasInstalled: pkgsState.length > 0
+  hasInstalled: pkgsState.length > 0,
+  ready: storeReady
 };
 
-function rebuildSnapshot() {
-  pkgsState = readPackages(reposState);
+function applyRustSnapshot(snap: RustStoreSnapshot) {
+  reposState = snap.repos || [];
+  pkgsState = snap.packages || [];
+  labelsState = snap.labels || {};
+  rustCachedHome = snap.cachedHome || null;
+  storeReady = true;
   snapshot = {
     repos: reposState,
     packages: pkgsState,
-    hasInstalled: pkgsState.length > 0
+    hasInstalled: Boolean(snap.hasInstalled),
+    ready: true
   };
   notify();
+}
+
+function rebuildBrowserSnapshot() {
+  pkgsState = readBrowserPackages(reposState);
+  snapshot = {
+    repos: reposState,
+    packages: pkgsState,
+    hasInstalled: pkgsState.length > 0,
+    ready: true
+  };
+  notify();
+}
+
+let hydratePromise: Promise<void> | null = null;
+export function ensureStoreHydrated(): Promise<void> {
+  if (!isTauriApp()) return Promise.resolve();
+  if (!hydratePromise) {
+    hydratePromise = invoke<RustStoreSnapshot>('ext_get_state')
+      .then((snap) => {
+        applyRustSnapshot(snap);
+      })
+      .catch(() => {
+        storeReady = true;
+        snapshot = { ...snapshot, ready: true };
+        notify();
+      });
+  }
+  return hydratePromise;
 }
 
 export function getExtensionSnapshot(): ExtensionSnapshot {
@@ -232,6 +275,7 @@ export function useExtensions(): ExtensionSnapshot {
 }
 
 export function readCachedHome(): HomeResponse | null {
+  if (isTauriApp()) return rustCachedHome;
   try {
     const raw = localStorage.getItem(HOME_CACHE_KEY);
     if (!raw) return null;
@@ -243,18 +287,27 @@ export function readCachedHome(): HomeResponse | null {
 }
 
 export function writeCachedHome(home: HomeResponse) {
+  if (isTauriApp()) {
+    rustCachedHome = home;
+    return;
+  }
   try {
     localStorage.setItem(HOME_CACHE_KEY, JSON.stringify({ home, updatedAt: Date.now() }));
   } catch {}
 }
 
 export function clearCachedHome() {
+  rustCachedHome = null;
+  if (isTauriApp()) {
+    void invoke('ext_clear_home_cache').catch(() => {});
+    return;
+  }
   try {
     localStorage.removeItem(HOME_CACHE_KEY);
   } catch {}
 }
 
-// --- Sandboxed Worker Runner ---
+// --- Browser-only Dev Worker Fallback (never used inside Tauri Rust builds) ---
 function toClassicFactoryBody(esmCode: string): string {
   const trimmed = esmCode.trim();
   const namedDefault = trimmed.replace(
@@ -277,8 +330,6 @@ function buildWorkerBootstrap(extCode: string): string {
   const _postMessage = self.postMessage.bind(self);
   const _pendingHttp = new Map();
   let _httpSeq = 1;
-
-  // Lock down direct network/import globals inside extension sandbox
   try {
     self.fetch = undefined;
     self.XMLHttpRequest = undefined;
@@ -299,33 +350,8 @@ function buildWorkerBootstrap(extCode: string): string {
         for (const k of Object.keys(init.headers)) hdrs[k] = String(init.headers[k]);
       }
     }
-
     const res = await new Promise((resolve, reject) => {
-      let aborted = false;
-      const sig = init && init.signal;
-      if (sig && sig.aborted) {
-        reject(new Error('Aborted'));
-        return;
-      }
-      const onAbort = () => {
-        if (aborted) return;
-        aborted = true;
-        _pendingHttp.delete(id);
-        reject(new Error('Aborted'));
-      };
-      if (sig && typeof sig.addEventListener === 'function') {
-        sig.addEventListener('abort', onAbort, { once: true });
-      }
-      _pendingHttp.set(id, {
-        resolve: (val) => {
-          if (sig && typeof sig.removeEventListener === 'function') sig.removeEventListener('abort', onAbort);
-          if (!aborted) resolve(val);
-        },
-        reject: (err) => {
-          if (sig && typeof sig.removeEventListener === 'function') sig.removeEventListener('abort', onAbort);
-          if (!aborted) reject(err);
-        }
-      });
+      _pendingHttp.set(id, { resolve, reject });
       _postMessage({
         kind: 'http',
         id,
@@ -335,12 +361,8 @@ function buildWorkerBootstrap(extCode: string): string {
         body: init && typeof init.body === 'string' ? init.body : undefined
       });
     });
-
     const lowHdrs = {};
-    for (const k of Object.keys(res.headers || {})) {
-      lowHdrs[k.toLowerCase()] = res.headers[k];
-    }
-
+    for (const k of Object.keys(res.headers || {})) lowHdrs[k.toLowerCase()] = res.headers[k];
     return {
       ok: Boolean(res.ok),
       status: Number(res.status || 0),
@@ -357,12 +379,8 @@ function buildWorkerBootstrap(extCode: string): string {
   let _extInstance = null;
   function getInstance() {
     if (_extInstance) return _extInstance;
-    const factory = (function() {
-${factoryBody}
-    })();
-    if (typeof factory !== 'function') {
-      throw new Error('Extension did not export a factory function');
-    }
+    const factory = (function() {\n${factoryBody}\n    })();
+    if (typeof factory !== 'function') throw new Error('Extension did not export a factory function');
     _extInstance = factory({ fetchImpl: bridgedFetch });
     return _extInstance;
   }
@@ -377,22 +395,13 @@ ${factoryBody}
       else p.resolve(msg.result);
       return;
     }
-
     if (msg.kind === 'call') {
       try {
         const inst = getInstance();
-        const fn = inst[msg.method];
-        if (typeof fn !== 'function') {
-          throw new Error('Unknown extension method: ' + msg.method);
-        }
-        const out = await fn.apply(inst, msg.args || []);
+        const out = await inst[msg.method].apply(inst, msg.args || []);
         _postMessage({ kind: 'callRes', id: msg.id, result: out });
       } catch (err) {
-        _postMessage({
-          kind: 'callRes',
-          id: msg.id,
-          error: err && err.message ? err.message : String(err)
-        });
+        _postMessage({ kind: 'callRes', id: msg.id, error: err && err.message ? err.message : String(err) });
       }
     }
   };
@@ -400,19 +409,17 @@ ${factoryBody}
 `;
 }
 
-class SandboxedExtensionHost {
+class BrowserExtensionHost {
   private worker: Worker;
   private callSeq = 1;
   private pendingCalls = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   private terminated = false;
 
   constructor(code: string) {
-    const boot = buildWorkerBootstrap(code);
-    const blob = new Blob([boot], { type: 'text/javascript' });
+    const blob = new Blob([buildWorkerBootstrap(code)], { type: 'text/javascript' });
     const url = URL.createObjectURL(blob);
     this.worker = new Worker(url);
     URL.revokeObjectURL(url);
-
     this.worker.onmessage = async (ev: MessageEvent) => {
       const msg = ev.data || {};
       if (msg.kind === 'callRes') {
@@ -421,36 +428,16 @@ class SandboxedExtensionHost {
         this.pendingCalls.delete(msg.id);
         if (msg.error) p.reject(new Error(msg.error));
         else p.resolve(msg.result);
-        return;
-      }
-
-      if (msg.kind === 'http') {
+      } else if (msg.kind === 'http') {
         try {
-          const result = await hostHttpFetch(msg.url, {
-            method: msg.method,
-            headers: msg.headers,
-            body: msg.body
-          });
-          if (!this.terminated) {
-            this.worker.postMessage({ kind: 'httpRes', id: msg.id, result });
-          }
+          const result = await hostHttpFetch(msg.url, { method: msg.method, headers: msg.headers, body: msg.body });
+          if (!this.terminated) this.worker.postMessage({ kind: 'httpRes', id: msg.id, result });
         } catch (err) {
           if (!this.terminated) {
-            this.worker.postMessage({
-              kind: 'httpRes',
-              id: msg.id,
-              error: err instanceof Error ? err.message : String(err)
-            });
+            this.worker.postMessage({ kind: 'httpRes', id: msg.id, error: err instanceof Error ? err.message : String(err) });
           }
         }
       }
-    };
-
-    this.worker.onerror = (err) => {
-      for (const p of this.pendingCalls.values()) {
-        p.reject(new Error(err.message || 'Extension worker failed'));
-      }
-      this.pendingCalls.clear();
     };
   }
 
@@ -458,29 +445,24 @@ class SandboxedExtensionHost {
     if (this.terminated) return Promise.reject(new Error('Extension terminated'));
     const id = this.callSeq++;
     return new Promise<T>((resolve, reject) => {
-      this.pendingCalls.set(id, {
-        resolve: (v) => resolve(v as T),
-        reject
-      });
+      this.pendingCalls.set(id, { resolve: (v) => resolve(v as T), reject });
       this.worker.postMessage({ kind: 'call', id, method, args });
     });
   }
 
   dispose() {
     this.terminated = true;
-    for (const p of this.pendingCalls.values()) {
-      p.reject(new Error('Extension unloaded'));
-    }
+    for (const p of this.pendingCalls.values()) p.reject(new Error('Extension unloaded'));
     this.pendingCalls.clear();
     this.worker.terminate();
   }
 }
 
 let activePkgId = '';
-let activeHost: SandboxedExtensionHost | null = null;
+let activeHost: BrowserExtensionHost | null = null;
 let activeMeta: { origins?: Record<string, string>; labels?: Record<string, string> } | null = null;
 
-function resetRuntimeWorker() {
+function resetBrowserWorker() {
   if (activeHost) {
     activeHost.dispose();
     activeHost = null;
@@ -489,20 +471,14 @@ function resetRuntimeWorker() {
   activeMeta = null;
 }
 
-async function ensureActiveHost(): Promise<SandboxedExtensionHost> {
+async function ensureBrowserHost(): Promise<BrowserExtensionHost> {
   const pkg = pkgsState[0];
-  if (!pkg) {
-    throw new Error('NO_EXTENSION');
-  }
-  if (activeHost && activePkgId === pkg.id) {
-    return activeHost;
-  }
-  resetRuntimeWorker();
-  const host = new SandboxedExtensionHost(pkg.code);
+  if (!pkg || !pkg.code) throw new Error('NO_EXTENSION');
+  if (activeHost && activePkgId === pkg.id) return activeHost;
+  resetBrowserWorker();
+  const host = new BrowserExtensionHost(pkg.code);
   const meta = await host.call<{ origins?: Record<string, string>; labels?: Record<string, string> }>('getMeta');
-  if (meta?.origins) {
-    await registerHostOrigins(meta.origins);
-  }
+  if (meta?.origins) await registerHostOrigins(meta.origins);
   activeHost = host;
   activePkgId = pkg.id;
   activeMeta = meta;
@@ -511,14 +487,17 @@ async function ensureActiveHost(): Promise<SandboxedExtensionHost> {
 
 if (typeof window !== 'undefined') {
   void ensureProxyBase().catch(() => {});
-  if (pkgsState.length > 0) {
-    void ensureActiveHost().catch(() => {});
+  if (isTauriApp()) {
+    void ensureStoreHydrated();
+  } else if (pkgsState.length > 0) {
+    void ensureBrowserHost().catch(() => {});
   }
 }
 
 export function getMirrorDisplayName(code: string | null | undefined): string {
   if (!code) return 'Mirror 1';
   const low = code.toLowerCase();
+  if (labelsState[low]) return labelsState[low];
   if (activeMeta?.labels?.[low]) return activeMeta.labels[low];
   const m = low.match(/^m(\d+)$/);
   if (m) return `Mirror ${m[1]}`;
@@ -527,115 +506,75 @@ export function getMirrorDisplayName(code: string | null | undefined): string {
 
 // --- Repo & Package Store Operations ---
 export async function fetchRegistryIndex(registryUrl = UNIFIED_REPO_URL): Promise<RegistryRepoEntry[]> {
+  if (isTauriApp()) {
+    return invoke<RegistryRepoEntry[]>('ext_fetch_registry', { url: registryUrl });
+  }
   const cleanUrl = registryUrl.trim();
   const res = await hostHttpFetch(cleanUrl, { timeoutMs: 15000 });
   if (!res.ok) throw new Error(`HTTP ${res.status} fetching registry`);
   const parsed = JSON.parse(res.body) as { repos?: RegistryRepoEntry[]; packages?: RepoPackage[] };
   if (Array.isArray(parsed?.repos)) {
-    return parsed.repos.map((r) => ({
-      ...r,
-      url: new URL(r.url, cleanUrl).toString()
-    }));
+    return parsed.repos.map((r) => ({ ...r, url: new URL(r.url, cleanUrl).toString() }));
   }
-  // Fallback if a single-provider repo.json URL is passed directly
   if (Array.isArray(parsed?.packages)) {
     return [{ id: 'custom', name: 'Repository', url: cleanUrl }];
   }
   throw new Error('Invalid registry repo.json (missing repos array)');
 }
 
-export async function fetchRepoManifest(repoUrl: string): Promise<RepoManifest> {
-  const cleanUrl = repoUrl.trim();
-  const res = await hostHttpFetch(cleanUrl, { timeoutMs: 15000 });
-  if (!res.ok) throw new Error(`HTTP ${res.status} fetching repo`);
-  const parsed = JSON.parse(res.body) as RepoManifest & { repos?: RegistryRepoEntry[] };
-  if (Array.isArray(parsed?.repos) && !Array.isArray(parsed?.packages)) {
-    const first = parsed.repos[0];
-    if (!first?.url) throw new Error('Registry has no repositories');
-    return fetchRepoManifest(new URL(first.url, cleanUrl).toString());
-  }
-  if (!parsed || !Array.isArray(parsed.packages)) {
-    throw new Error('Invalid repo.json format (missing packages array)');
-  }
-  const normalizedPkgs = parsed.packages.map((pkg) => ({
-    ...pkg,
-    entry: new URL(pkg.entry, cleanUrl).toString()
-  }));
-  return {
-    id: parsed.id || cleanUrl,
-    name: parsed.name || 'Custom Repo',
-    description: parsed.description || '',
-    version: parsed.version || '1.0.0',
-    author: parsed.author || '',
-    packages: normalizedPkgs
-  };
-}
-
 export async function addOrRefreshRepo(repoUrl: string): Promise<InstalledRepo> {
+  if (isTauriApp()) {
+    const [repo, snap] = await invoke<[InstalledRepo, RustStoreSnapshot]>('ext_add_repo', { url: repoUrl });
+    applyRustSnapshot(snap);
+    return repo;
+  }
+
   const cleanUrl = repoUrl.trim();
   const res = await hostHttpFetch(cleanUrl, { timeoutMs: 15000 });
   if (!res.ok) throw new Error(`HTTP ${res.status} fetching repo`);
   const raw = JSON.parse(res.body) as RepoManifest & { repos?: RegistryRepoEntry[] };
-
-  // If user pasted a Registry URL, add all provider repos listed in it
   if (Array.isArray(raw?.repos) && !Array.isArray(raw?.packages)) {
     let lastAdded: InstalledRepo | null = null;
     for (const entry of raw.repos) {
-      const targetUrl = new URL(entry.url, cleanUrl).toString();
-      lastAdded = await addOrRefreshRepo(targetUrl);
+      lastAdded = await addOrRefreshRepo(new URL(entry.url, cleanUrl).toString());
     }
     if (!lastAdded) throw new Error('Registry contains no repositories');
     return lastAdded;
   }
-
-  if (!raw || !Array.isArray(raw.packages)) {
-    throw new Error('Invalid repo.json format (missing packages array)');
-  }
-  const manifest: RepoManifest = {
-    id: raw.id || cleanUrl,
-    name: raw.name || 'Custom Repo',
-    description: raw.description || '',
-    version: raw.version || '1.0.0',
-    author: raw.author || '',
-    packages: raw.packages.map((pkg) => ({
-      ...pkg,
-      entry: new URL(pkg.entry, cleanUrl).toString()
-    }))
-  };
+  if (!raw || !Array.isArray(raw.packages)) throw new Error('Invalid repo.json format');
   const existing = reposState.find((r) => r.url === cleanUrl);
   const nextRepo: InstalledRepo = {
     url: cleanUrl,
-    id: manifest.id,
-    name: manifest.name,
-    description: manifest.description,
-    author: manifest.author,
-    packages: manifest.packages,
+    id: raw.id || cleanUrl,
+    name: raw.name || 'Custom Repo',
+    description: raw.description || '',
+    author: raw.author || '',
+    packages: raw.packages.map((pkg) => ({ ...pkg, entry: new URL(pkg.entry, cleanUrl).toString() })),
     installedIds: existing?.installedIds || [],
     updatedAt: Date.now()
   };
-  const nextList = [nextRepo, ...reposState.filter((r) => r.url !== cleanUrl)];
-  writeRepos(nextList);
-  rebuildSnapshot();
+  writeBrowserRepos([nextRepo, ...reposState.filter((r) => r.url !== cleanUrl)]);
+  rebuildBrowserSnapshot();
   return nextRepo;
 }
 
 export async function installPackageFromRepo(repoUrl: string, pkg: RepoPackage): Promise<InstalledPackage> {
+  if (isTauriApp()) {
+    const snap = await invoke<RustStoreSnapshot>('ext_install_pkg', { repoUrl, pkg });
+    applyRustSnapshot(snap);
+    return snap.packages[0] || { ...pkg, repoUrl, installedAt: Date.now() };
+  }
+
   const res = await hostHttpFetch(pkg.entry, { timeoutMs: 20000 });
   if (!res.ok) throw new Error(`HTTP ${res.status} downloading ${pkg.name}`);
   const code = res.body;
-  if (!code || code.length < 40) {
-    throw new Error('Downloaded extension bundle is empty');
-  }
-
-  // Validate inside sandboxed Worker before persisting
-  const probe = new SandboxedExtensionHost(code);
-  let meta: { origins?: Record<string, string>; labels?: Record<string, string> };
+  const probe = new BrowserExtensionHost(code);
+  let meta: { origins?: Record<string, string> };
   try {
     meta = await probe.call('getMeta');
   } finally {
     probe.dispose();
   }
-
   const installed: InstalledPackage = {
     id: pkg.id,
     repoUrl,
@@ -647,31 +586,35 @@ export async function installPackageFromRepo(repoUrl: string, pkg: RepoPackage):
     code,
     installedAt: Date.now()
   };
-
-  try {
-    localStorage.setItem(`${PKG_PREFIX}${pkg.id}`, JSON.stringify(installed));
-  } catch (e) {
-    throw new Error(`Storage error saving extension: ${e}`);
-  }
-
-  // Attach installed ID to repo record
-  const nextRepos = reposState.map((r) => {
-    if (r.url !== repoUrl) return r;
-    const ids = r.installedIds.includes(pkg.id) ? r.installedIds : [...r.installedIds, pkg.id];
-    return { ...r, installedIds: ids, updatedAt: Date.now() };
-  });
-  writeRepos(nextRepos);
-  resetRuntimeWorker();
+  localStorage.setItem(`${PKG_PREFIX}${pkg.id}`, JSON.stringify(installed));
+  writeBrowserRepos(
+    reposState.map((r) =>
+      r.url === repoUrl
+        ? { ...r, installedIds: r.installedIds.includes(pkg.id) ? r.installedIds : [...r.installedIds, pkg.id] }
+        : r
+    )
+  );
+  resetBrowserWorker();
   clearCachedHome();
-  rebuildSnapshot();
-
-  if (meta?.origins) {
-    await registerHostOrigins(meta.origins);
-  }
+  rebuildBrowserSnapshot();
+  if (meta?.origins) await registerHostOrigins(meta.origins);
   return installed;
 }
 
 export async function installUnifiedRepoOneTap(providerUrl?: string): Promise<InstalledPackage> {
+  if (isTauriApp()) {
+    const snap = await invoke<RustStoreSnapshot>('ext_install_unified', { providerUrl: providerUrl || null });
+    applyRustSnapshot(snap);
+    return snap.packages[0] || {
+      id: 'unified-repo',
+      repoUrl: providerUrl || UNIFIED_REPO_URL,
+      name: 'Unified Repo',
+      version: '1.0.0',
+      entry: '',
+      installedAt: Date.now()
+    };
+  }
+
   let targetUrl = providerUrl;
   if (!targetUrl) {
     const entries = await fetchRegistryIndex(UNIFIED_REPO_URL);
@@ -685,82 +628,91 @@ export async function installUnifiedRepoOneTap(providerUrl?: string): Promise<In
   return installPackageFromRepo(repo.url, pkg);
 }
 
-export function uninstallPackage(pkgId: string) {
+export async function uninstallPackage(pkgId: string) {
+  if (isTauriApp()) {
+    const snap = await invoke<RustStoreSnapshot>('ext_uninstall_pkg', { pkgId });
+    applyRustSnapshot(snap);
+    return;
+  }
   try {
     localStorage.removeItem(`${PKG_PREFIX}${pkgId}`);
   } catch {}
-  writeRepos(
-    reposState.map((r) => ({
-      ...r,
-      installedIds: r.installedIds.filter((id) => id !== pkgId)
-    }))
+  writeBrowserRepos(
+    reposState.map((r) => ({ ...r, installedIds: r.installedIds.filter((id) => id !== pkgId) }))
   );
-  resetRuntimeWorker();
+  resetBrowserWorker();
   clearCachedHome();
-  rebuildSnapshot();
+  rebuildBrowserSnapshot();
 }
 
-export function removeRepo(repoUrl: string) {
+export async function removeRepo(repoUrl: string) {
+  if (isTauriApp()) {
+    const snap = await invoke<RustStoreSnapshot>('ext_remove_repo', { repoUrl });
+    applyRustSnapshot(snap);
+    return;
+  }
   const target = reposState.find((r) => r.url === repoUrl);
   if (target) {
     for (const id of target.installedIds || []) {
-      try {
-        localStorage.removeItem(`${PKG_PREFIX}${id}`);
-      } catch {}
+      try { localStorage.removeItem(`${PKG_PREFIX}${id}`); } catch {}
     }
   }
-  writeRepos(reposState.filter((r) => r.url !== repoUrl));
-  resetRuntimeWorker();
+  writeBrowserRepos(reposState.filter((r) => r.url !== repoUrl));
+  resetBrowserWorker();
   clearCachedHome();
-  rebuildSnapshot();
+  rebuildBrowserSnapshot();
 }
 
-// --- Extension API Calls ---
+// --- Extension API Calls (Rust QuickJS in Tauri, Browser Worker fallback in dev) ---
 function makeProxyUrl(proxyBase: string, sourceCode: string, rawUrl: string): string {
   return `${proxyBase}?src=${encodeURIComponent(sourceCode)}&url=${encodeURIComponent(rawUrl)}`;
 }
 
+async function callExt<T>(method: string, payload?: unknown): Promise<T> {
+  await ensureProxyBase();
+  if (isTauriApp()) {
+    await ensureStoreHydrated();
+    const argsJson = payload === undefined ? '[]' : JSON.stringify([payload]);
+    return invoke<T>('ext_call', { method, argsJson });
+  }
+  const host = await ensureBrowserHost();
+  return payload === undefined ? host.call<T>(method) : host.call<T>(method, payload);
+}
+
 export const extensionRuntime = {
   async getHome(): Promise<HomeResponse> {
-    await ensureProxyBase();
-    const host = await ensureActiveHost();
-    const data = await host.call<HomeResponse>('getHome');
+    const data = await callExt<HomeResponse>('getHome');
     writeCachedHome(data);
     return data;
   },
 
   async search(q: string, page = 1, source?: string): Promise<SearchResponse> {
-    await ensureProxyBase();
-    const host = await ensureActiveHost();
-    return host.call<SearchResponse>('search', { q, page, source });
+    return callExt<SearchResponse>('search', { q, page, source });
   },
 
   async getDetail(target: MediaItem, source?: string, forceRefresh = false): Promise<MediaDetail> {
-    await ensureProxyBase();
-    const host = await ensureActiveHost();
-    return host.call<MediaDetail>('getDetail', { target, source, forceRefresh });
+    return callExt<MediaDetail>('getDetail', { target, source, forceRefresh });
   },
 
   async switchSource(target: MediaItem | MediaDetail, source: string, customUrl?: string): Promise<MediaDetail> {
-    await ensureProxyBase();
-    const host = await ensureActiveHost();
-    return host.call<MediaDetail>('switchSource', { target, source, customUrl });
+    return callExt<MediaDetail>('switchSource', { target, source, customUrl });
   },
 
   async findMirrors(target: MediaItem | MediaDetail): Promise<{ availableSources: SourceRef[] }> {
-    const host = await ensureActiveHost();
-    return host.call<{ availableSources: SourceRef[] }>('findMirrors', { target });
+    return callExt<{ availableSources: SourceRef[] }>('findMirrors', { target });
   },
 
   async getSimilar(target: MediaDetail, limit = 14): Promise<{ items: MediaItem[] }> {
-    const host = await ensureActiveHost();
-    return host.call<{ items: MediaItem[] }>('getSimilar', { target, limit });
+    return callExt<{ items: MediaItem[] }>('getSimilar', { target, limit });
   },
 
   async getVideoSources(episode: Episode, source?: string, fast = false): Promise<{ streams: VideoStream[] }> {
+    if (isTauriApp()) {
+      // Rust already computes proxy playbackUrls natively on streams & subtitles
+      return callExt<{ streams: VideoStream[] }>('getVideoSources', { episode, source, fast });
+    }
     const proxyBase = await ensureProxyBase();
-    const host = await ensureActiveHost();
-    const res = await host.call<{ streams: VideoStream[] }>('getVideoSources', { episode, source, fast });
+    const res = await callExt<{ streams: VideoStream[] }>('getVideoSources', { episode, source, fast });
     return {
       streams: (res.streams || []).map((s) => {
         const needsProxy = Boolean(s.needsProxy);
@@ -782,8 +734,6 @@ export const extensionRuntime = {
   },
 
   async browse(section: string, page = 2): Promise<{ section: string; page: number; items: MediaItem[] }> {
-    await ensureProxyBase();
-    const host = await ensureActiveHost();
-    return host.call<{ section: string; page: number; items: MediaItem[] }>('browse', { section, page });
+    return callExt<{ section: string; page: number; items: MediaItem[] }>('browse', { section, page });
   }
 };

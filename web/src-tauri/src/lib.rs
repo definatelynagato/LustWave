@@ -1,3 +1,6 @@
+mod js_engine;
+mod store;
+
 use aes::Aes128;
 use axum::{
     body::Body,
@@ -110,26 +113,199 @@ fn get_proxy_base(state: TauriState<'_, Arc<AppState>>) -> String {
     state.proxy_base.clone()
 }
 
+fn apply_origins_map(origins_lock: &Arc<Mutex<HashMap<String, String>>>, origins: HashMap<String, String>) {
+    if let Ok(mut guard) = origins_lock.lock() {
+        for (k, v) in origins {
+            let low = k.to_ascii_lowercase();
+            let trimmed = v.trim();
+            if trimmed == "self" {
+                guard.insert(low, "self".to_string());
+            } else if let Ok(u) = Url::parse(trimmed) {
+                if u.scheme() == "http" || u.scheme() == "https" {
+                    if let Some(host) = u.host_str() {
+                        guard.insert(low, format!("{}://{}", u.scheme(), host));
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[tauri::command]
 fn set_source_origins(
     state: TauriState<'_, Arc<AppState>>,
     origins: HashMap<String, String>,
 ) -> Result<(), String> {
-    let mut guard = state.origins.lock().map_err(|_| "Lock poisoned".to_string())?;
-    for (k, v) in origins {
-        let low = k.to_ascii_lowercase();
-        let trimmed = v.trim();
-        if trimmed == "self" {
-            guard.insert(low, "self".to_string());
-        } else if let Ok(u) = Url::parse(trimmed) {
-            if u.scheme() == "http" || u.scheme() == "https" {
-                if let Some(host) = u.host_str() {
-                    guard.insert(low, format!("{}://{}", u.scheme(), host));
+    apply_origins_map(&state.origins, origins);
+    Ok(())
+}
+
+fn store_root(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_data_dir()
+        .map(|d| d.join("lustwave_store"))
+        .map_err(|e| format!("app_data_dir error: {}", e))
+}
+
+fn make_proxy_url(proxy_base: &str, source_code: &str, raw_url: &str) -> String {
+    let qs = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("src", source_code)
+        .append_pair("url", raw_url)
+        .finish();
+    format!("{}?{}", proxy_base, qs)
+}
+
+fn annotate_video_streams(proxy_base: &str, val: &mut serde_json::Value) {
+    let Some(streams) = val.get_mut("streams").and_then(|s| s.as_array_mut()) else {
+        return;
+    };
+    for s in streams.iter_mut() {
+        let code = s
+            .get("source")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let raw_url = s
+            .get("url")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let needs_proxy = s
+            .get("needsProxy")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let playback_url = if needs_proxy {
+            make_proxy_url(proxy_base, &code, &raw_url)
+        } else {
+            raw_url
+        };
+        if let Some(obj) = s.as_object_mut() {
+            obj.insert(
+                "playbackUrl".to_string(),
+                serde_json::Value::String(playback_url),
+            );
+            if let Some(subs) = obj.get_mut("subtitles").and_then(|v| v.as_array_mut()) {
+                for sub in subs.iter_mut() {
+                    let sub_url = sub
+                        .get("url")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let fmt = sub.get("format").and_then(|v| v.as_str()).unwrap_or("");
+                    let sub_needs_proxy = fmt != "ass" || needs_proxy;
+                    let sub_play = if sub_needs_proxy {
+                        make_proxy_url(proxy_base, &code, &sub_url)
+                    } else {
+                        sub_url
+                    };
+                    if let Some(sub_obj) = sub.as_object_mut() {
+                        sub_obj.insert(
+                            "needsProxy".to_string(),
+                            serde_json::Value::Bool(sub_needs_proxy),
+                        );
+                        sub_obj.insert(
+                            "playbackUrl".to_string(),
+                            serde_json::Value::String(sub_play),
+                        );
+                    }
                 }
             }
         }
     }
+}
+
+#[tauri::command]
+fn ext_get_state(app: AppHandle) -> Result<store::StoreSnapshot, String> {
+    let dir = store_root(&app)?;
+    Ok(store::snapshot(&dir))
+}
+
+#[tauri::command]
+async fn ext_fetch_registry(
+    state: TauriState<'_, Arc<AppState>>,
+    url: Option<String>,
+) -> Result<Vec<store::RegistryRepoEntry>, String> {
+    store::fetch_registry_index(&state.client, url.as_deref()).await
+}
+
+#[tauri::command]
+async fn ext_add_repo(
+    app: AppHandle,
+    state: TauriState<'_, Arc<AppState>>,
+    url: String,
+) -> Result<(store::StoredRepo, store::StoreSnapshot), String> {
+    let dir = store_root(&app)?;
+    store::add_or_refresh_repo(&state.client, &dir, &url).await
+}
+
+#[tauri::command]
+async fn ext_install_pkg(
+    app: AppHandle,
+    state: TauriState<'_, Arc<AppState>>,
+    repo_url: String,
+    pkg: store::RepoPackage,
+) -> Result<store::StoreSnapshot, String> {
+    let dir = store_root(&app)?;
+    let (snap, meta) = store::install_package(&state.client, &dir, &repo_url, pkg).await?;
+    if let Some(origins) = meta.origins {
+        apply_origins_map(&state.origins, origins);
+    }
+    Ok(snap)
+}
+
+#[tauri::command]
+async fn ext_install_unified(
+    app: AppHandle,
+    state: TauriState<'_, Arc<AppState>>,
+    provider_url: Option<String>,
+) -> Result<store::StoreSnapshot, String> {
+    let dir = store_root(&app)?;
+    let (snap, meta) =
+        store::install_unified(&state.client, &dir, provider_url.as_deref()).await?;
+    if let Some(origins) = meta.origins {
+        apply_origins_map(&state.origins, origins);
+    }
+    Ok(snap)
+}
+
+#[tauri::command]
+async fn ext_uninstall_pkg(app: AppHandle, pkg_id: String) -> Result<store::StoreSnapshot, String> {
+    let dir = store_root(&app)?;
+    store::uninstall_package(&dir, &pkg_id).await
+}
+
+#[tauri::command]
+async fn ext_remove_repo(app: AppHandle, repo_url: String) -> Result<store::StoreSnapshot, String> {
+    let dir = store_root(&app)?;
+    store::remove_repo(&dir, &repo_url).await
+}
+
+#[tauri::command]
+fn ext_clear_home_cache(app: AppHandle) -> Result<(), String> {
+    let dir = store_root(&app)?;
+    store::clear_home_cache(&dir);
     Ok(())
+}
+
+#[tauri::command]
+async fn ext_call(
+    app: AppHandle,
+    state: TauriState<'_, Arc<AppState>>,
+    method: String,
+    args_json: String,
+) -> Result<serde_json::Value, String> {
+    let dir = store_root(&app)?;
+    let (pkg_id, code) = store::active_package_code(&dir)?;
+    let (mut result, meta) = js_engine::invoke_extension(&pkg_id, &code, &method, &args_json).await?;
+    if let Some(origins) = meta.origins {
+        apply_origins_map(&state.origins, origins);
+    }
+    if method == "getHome" {
+        store::write_home_cache(&dir, &result);
+    } else if method == "getVideoSources" {
+        annotate_video_streams(&state.proxy_base, &mut result);
+    }
+    Ok(result)
 }
 
 #[tauri::command]
@@ -746,6 +922,7 @@ pub fn run() {
         .connect_timeout(Duration::from_secs(12))
         .build()
         .expect("reqwest client");
+    js_engine::init_http_client(client.clone());
     let state = Arc::new(AppState {
         client,
         proxy_base,
@@ -761,7 +938,16 @@ pub fn run() {
             get_proxy_base,
             set_source_origins,
             download_video,
-            cancel_download
+            cancel_download,
+            ext_get_state,
+            ext_fetch_registry,
+            ext_add_repo,
+            ext_install_pkg,
+            ext_install_unified,
+            ext_uninstall_pkg,
+            ext_remove_repo,
+            ext_clear_home_cache,
+            ext_call
         ])
         .setup(move |_app| {
             tauri::async_runtime::spawn(async move {

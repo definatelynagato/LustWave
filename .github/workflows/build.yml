@@ -38,13 +38,14 @@ jobs:
         with:
           workspaces: web/src-tauri
 
-      - name: Install dependencies
+      - name: Install dependencies & TypeScript check
         shell: pwsh
         run: |
           Set-Location web
           npm ci
+          npx tsc --noEmit
 
-      - name: Build Windows portable EXE (Rust + Tauri)
+      - name: Build Windows portable EXE (Rust + QuickJS + Tauri)
         shell: pwsh
         run: |
           Set-Location web
@@ -79,8 +80,10 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Install Android SDK & NDK
+      - name: Install Android SDK, NDK & Clang for QuickJS bindgen
         run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang libclang-dev
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           SDKMGR="$(command -v sdkmanager || find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f | sort -r | head -n 1)"
           if [ -z "$SDKMGR" ]; then
@@ -88,11 +91,24 @@ jobs:
             exit 1
           fi
           yes | "$SDKMGR" --licenses >/dev/null || true
-          "$SDKMGR" "platform-tools" "platforms;android-37" "build-tools;36.0.0" "ndk;27.2.12479018"
+          "$SDKMGR" "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018"
+
+          NDK_ROOT="$SDK_ROOT/ndk/27.2.12479018"
+          SYSROOT="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+          CLANG_INC="$(find "$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/lib/clang" -maxdepth 2 -name include -type d | sort -r | head -n 1)"
+          LIBCLANG="$(find /usr/lib -name 'libclang.so*' -type f -o -type l | head -n 1 | xargs -r dirname)"
+
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "NDK_HOME=$SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$NDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$NDK_ROOT" >> "$GITHUB_ENV"
+          if [ -n "$LIBCLANG" ]; then
+            echo "LIBCLANG_PATH=$LIBCLANG" >> "$GITHUB_ENV"
+          fi
+          echo "BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android=--target=aarch64-linux-android24 --sysroot=$SYSROOT -isystem $CLANG_INC" >> "$GITHUB_ENV"
+          echo "BINDGEN_EXTRA_CLANG_ARGS_armv7_linux_androideabi=--target=armv7a-linux-androideabi24 --sysroot=$SYSROOT -isystem $CLANG_INC" >> "$GITHUB_ENV"
+          echo "BINDGEN_EXTRA_CLANG_ARGS_i686_linux_android=--target=i686-linux-android24 --sysroot=$SYSROOT -isystem $CLANG_INC" >> "$GITHUB_ENV"
+          echo "BINDGEN_EXTRA_CLANG_ARGS_x86_64_linux_android=--target=x86_64-linux-android24 --sysroot=$SYSROOT -isystem $CLANG_INC" >> "$GITHUB_ENV"
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
 
       - uses: dtolnay/rust-toolchain@stable
@@ -110,7 +126,7 @@ jobs:
           cd web
           npm ci
 
-      - name: Build Universal R8 APK (Rust + Tauri + Gradle)
+      - name: Build Universal R8 APK (Rust + QuickJS + Tauri + Gradle)
         run: |
           cd web
           npx tauri android build --apk
@@ -151,5 +167,5 @@ jobs:
           else
             gh release create "$TAG" release-assets/LustWave.exe release-assets/LustWave.apk banner.png \
               --title "LustWave $TAG" \
-              --notes "Built via GitHub Actions CI (Rust + Tauri)"
+              --notes "Built via GitHub Actions CI (Rust + QuickJS + Tauri)"
           fi

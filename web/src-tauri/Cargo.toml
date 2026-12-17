@@ -30,3 +30,5 @@ bytes = "1"
 aes = "0.8"
 cbc = "0.1"
 cipher = { version = "0.4", features = ["block-padding"] }
+base64 = "0.22"
+rquickjs = { version = "0.15", features = ["futures", "parallel", "bindgen"] }

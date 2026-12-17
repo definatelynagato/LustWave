@@ -280,12 +280,18 @@ export function StoreModal({ open, onClose, onChanged }: StoreModalProps) {
                   <button
                     type="button"
                     disabled={Boolean(busyKey)}
-                    onClick={() => {
+                    onClick={async () => {
+                      if (busyKey) return;
+                      setBusyKey(`rm:${repo.url}`);
                       playToySfx('pop');
-                      removeRepo(repo.url);
-                      clearApiCaches();
-                      onChanged();
-                      toast(`Removed ${repo.name}`);
+                      try {
+                        await removeRepo(repo.url);
+                        clearApiCaches();
+                        onChanged();
+                        toast(`Removed ${repo.name}`);
+                      } finally {
+                        setBusyKey(null);
+                      }
                     }}
                     title="Remove repo"
                     className="retro-btn cursor-pointer rounded-xl bg-[#ffe5ec] p-1.5 text-[#ff5a79]"
@@ -348,12 +354,18 @@ export function StoreModal({ open, onClose, onChanged }: StoreModalProps) {
                           <button
                             type="button"
                             disabled={Boolean(busyKey)}
-                            onClick={() => {
+                            onClick={async () => {
+                              if (busyKey) return;
+                              setBusyKey(`un:${pkg.id}`);
                               playToySfx('pop');
-                              uninstallPackage(pkg.id);
-                              clearApiCaches();
-                              onChanged();
-                              toast(`Uninstalled ${pkg.name}`);
+                              try {
+                                await uninstallPackage(pkg.id);
+                                clearApiCaches();
+                                onChanged();
+                                toast(`Uninstalled ${pkg.name}`);
+                              } finally {
+                                setBusyKey(null);
+                              }
                             }}
                             className="retro-btn font-display inline-flex cursor-pointer items-center gap-1 rounded-xl bg-white px-2.5 py-1.5 text-xs font-bold text-[#ff5a79]"
                           >
