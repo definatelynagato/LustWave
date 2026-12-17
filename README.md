@@ -24,13 +24,14 @@
 - **Auto-Landscape Fullscreen** — Native landscape orientation lock on Android fullscreen.
 - **Instant Startup Cache** — Stale-while-revalidate feed caching + `Alt+M` Study Camo hotkey.
 
-## Getting Sources (Unified Repo)
+## Getting Sources (Registry & Providers)
 
-On first launch, tap **Install Unified Repo** directly in-app or open **Store** and add:
+**LustWave** keeps a clean 3-layer separation:
+1. **`LustWave`** — Pure native app + sandboxed Worker runtime + **Store** UI (zero providers bundled).
+2. **[`LustWave-Sources`](https://github.com/definatelynagato/LustWave-Sources)** — Pure registry index (`repo.json` listing community repositories).
+3. **[`Unified-Provider`](https://github.com/definatelynagato/Unified-Provider)** — 8-mirror provider package indexed inside `LustWave-Sources`.
 
-```
-https://raw.githubusercontent.com/definatelynagato/LustWave-Sources/main/repo.json
-```
+On first launch, tap **Install Unified Repo** (automatically fetched via the `LustWave-Sources` registry) or open **Store** and paste any registry/provider `repo.json` link.
 
 ## Builds
 

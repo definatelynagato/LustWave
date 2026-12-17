@@ -28,6 +28,14 @@ export interface RepoPackage {
   entry: string;
 }
 
+export interface RegistryRepoEntry {
+  id: string;
+  name: string;
+  subtitle?: string;
+  author?: string;
+  url: string;
+}
+
 export interface RepoManifest {
   id: string;
   name: string;
@@ -518,11 +526,34 @@ export function getMirrorDisplayName(code: string | null | undefined): string {
 }
 
 // --- Repo & Package Store Operations ---
+export async function fetchRegistryIndex(registryUrl = UNIFIED_REPO_URL): Promise<RegistryRepoEntry[]> {
+  const cleanUrl = registryUrl.trim();
+  const res = await hostHttpFetch(cleanUrl, { timeoutMs: 15000 });
+  if (!res.ok) throw new Error(`HTTP ${res.status} fetching registry`);
+  const parsed = JSON.parse(res.body) as { repos?: RegistryRepoEntry[]; packages?: RepoPackage[] };
+  if (Array.isArray(parsed?.repos)) {
+    return parsed.repos.map((r) => ({
+      ...r,
+      url: new URL(r.url, cleanUrl).toString()
+    }));
+  }
+  // Fallback if a single-provider repo.json URL is passed directly
+  if (Array.isArray(parsed?.packages)) {
+    return [{ id: 'custom', name: 'Repository', url: cleanUrl }];
+  }
+  throw new Error('Invalid registry repo.json (missing repos array)');
+}
+
 export async function fetchRepoManifest(repoUrl: string): Promise<RepoManifest> {
   const cleanUrl = repoUrl.trim();
   const res = await hostHttpFetch(cleanUrl, { timeoutMs: 15000 });
   if (!res.ok) throw new Error(`HTTP ${res.status} fetching repo`);
-  const parsed = JSON.parse(res.body) as RepoManifest;
+  const parsed = JSON.parse(res.body) as RepoManifest & { repos?: RegistryRepoEntry[] };
+  if (Array.isArray(parsed?.repos) && !Array.isArray(parsed?.packages)) {
+    const first = parsed.repos[0];
+    if (!first?.url) throw new Error('Registry has no repositories');
+    return fetchRepoManifest(new URL(first.url, cleanUrl).toString());
+  }
   if (!parsed || !Array.isArray(parsed.packages)) {
     throw new Error('Invalid repo.json format (missing packages array)');
   }
@@ -542,7 +573,35 @@ export async function fetchRepoManifest(repoUrl: string): Promise<RepoManifest> 
 
 export async function addOrRefreshRepo(repoUrl: string): Promise<InstalledRepo> {
   const cleanUrl = repoUrl.trim();
-  const manifest = await fetchRepoManifest(cleanUrl);
+  const res = await hostHttpFetch(cleanUrl, { timeoutMs: 15000 });
+  if (!res.ok) throw new Error(`HTTP ${res.status} fetching repo`);
+  const raw = JSON.parse(res.body) as RepoManifest & { repos?: RegistryRepoEntry[] };
+
+  // If user pasted a Registry URL, add all provider repos listed in it
+  if (Array.isArray(raw?.repos) && !Array.isArray(raw?.packages)) {
+    let lastAdded: InstalledRepo | null = null;
+    for (const entry of raw.repos) {
+      const targetUrl = new URL(entry.url, cleanUrl).toString();
+      lastAdded = await addOrRefreshRepo(targetUrl);
+    }
+    if (!lastAdded) throw new Error('Registry contains no repositories');
+    return lastAdded;
+  }
+
+  if (!raw || !Array.isArray(raw.packages)) {
+    throw new Error('Invalid repo.json format (missing packages array)');
+  }
+  const manifest: RepoManifest = {
+    id: raw.id || cleanUrl,
+    name: raw.name || 'Custom Repo',
+    description: raw.description || '',
+    version: raw.version || '1.0.0',
+    author: raw.author || '',
+    packages: raw.packages.map((pkg) => ({
+      ...pkg,
+      entry: new URL(pkg.entry, cleanUrl).toString()
+    }))
+  };
   const existing = reposState.find((r) => r.url === cleanUrl);
   const nextRepo: InstalledRepo = {
     url: cleanUrl,
@@ -612,11 +671,18 @@ export async function installPackageFromRepo(repoUrl: string, pkg: RepoPackage):
   return installed;
 }
 
-export async function installUnifiedRepoOneTap(): Promise<InstalledPackage> {
-  const repo = await addOrRefreshRepo(UNIFIED_REPO_URL);
+export async function installUnifiedRepoOneTap(providerUrl?: string): Promise<InstalledPackage> {
+  let targetUrl = providerUrl;
+  if (!targetUrl) {
+    const entries = await fetchRegistryIndex(UNIFIED_REPO_URL);
+    const hit = entries.find((e) => e.id === 'unified-repo') || entries[0];
+    if (!hit?.url) throw new Error('Registry has no Unified Repo entry');
+    targetUrl = hit.url;
+  }
+  const repo = await addOrRefreshRepo(targetUrl);
   const pkg = repo.packages[0];
-  if (!pkg) throw new Error('Unified Repo contains no packages');
-  return installPackageFromRepo(UNIFIED_REPO_URL, pkg);
+  if (!pkg) throw new Error('Provider repo contains no packages');
+  return installPackageFromRepo(repo.url, pkg);
 }
 
 export function uninstallPackage(pkgId: string) {

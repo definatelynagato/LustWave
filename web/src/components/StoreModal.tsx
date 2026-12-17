@@ -15,13 +15,14 @@ import {
 import { toast } from 'sonner';
 import { clearApiCaches, playToySfx } from '../api';
 import {
-  UNIFIED_REPO_URL,
   addOrRefreshRepo,
+  fetchRegistryIndex,
   installPackageFromRepo,
   installUnifiedRepoOneTap,
   removeRepo,
   uninstallPackage,
   useExtensions,
+  type RegistryRepoEntry,
   type RepoPackage
 } from '../extensionRuntime';
 
@@ -37,6 +38,8 @@ export function StoreModal({ open, onClose, onChanged }: StoreModalProps) {
   const [repoInput, setRepoInput] = useState('');
   const [adding, setAdding] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [registryEntries, setRegistryEntries] = useState<RegistryRepoEntry[]>([]);
+  const [loadingRegistry, setLoadingRegistry] = useState(false);
 
   useEffect(() => {
     const dlg = dialogRef.current;
@@ -45,10 +48,22 @@ export function StoreModal({ open, onClose, onChanged }: StoreModalProps) {
     else if (!open && dlg.open) dlg.close();
   }, [open]);
 
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    setLoadingRegistry(true);
+    fetchRegistryIndex()
+      .then((entries) => alive && setRegistryEntries(entries))
+      .catch(() => {})
+      .finally(() => alive && setLoadingRegistry(false));
+    return () => { alive = false; };
+  }, [open]);
+
   if (!open) return null;
 
   const installedIds = new Set(packages.map((p) => p.id));
-  const hasUnifiedRepo = repos.some((r) => r.url === UNIFIED_REPO_URL);
+  const addedUrls = new Set(repos.map((r) => r.url));
+  const availableRegistryEntries = registryEntries.filter((e) => !addedUrls.has(e.url));
 
   async function handleAddRepo(e: FormEvent) {
     e.preventDefault();
@@ -67,16 +82,17 @@ export function StoreModal({ open, onClose, onChanged }: StoreModalProps) {
     }
   }
 
-  async function handleUnifiedQuickInstall() {
+  async function handleRegistryInstall(entry?: RegistryRepoEntry) {
+    const key = entry ? `reg:${entry.id}` : 'unified-quick';
     if (busyKey) return;
-    setBusyKey('unified-quick');
+    setBusyKey(key);
     playToySfx('pop');
     try {
-      await installUnifiedRepoOneTap();
+      await installUnifiedRepoOneTap(entry?.url);
       clearApiCaches();
       playToySfx('fanfare');
       confetti({ particleCount: 70, spread: 75, origin: { y: 0.6 } });
-      toast('Unified Repo installed! Loading catalog...');
+      toast(`${entry?.name || 'Unified Repo'} installed!`);
       onChanged();
       onClose();
     } catch (err) {
@@ -135,7 +151,7 @@ export function StoreModal({ open, onClose, onChanged }: StoreModalProps) {
             <div>
               <h2 className="font-display text-base font-bold">LustWave Store</h2>
               <p className="text-[11px] font-bold opacity-75">
-                Install source repositories — keeps the app clean
+                Browse registry repositories or paste any custom repo link
               </p>
             </div>
           </div>
@@ -171,24 +187,60 @@ export function StoreModal({ open, onClose, onChanged }: StoreModalProps) {
             </button>
           </form>
 
-          {!hasUnifiedRepo && (
-            <div className="retro-card flex flex-col justify-between gap-3 rounded-2xl bg-gradient-to-r from-[#ffe5ec] via-[#fff9ee] to-[#e0f7fa] p-4 sm:flex-row sm:items-center">
+          {loadingRegistry && registryEntries.length === 0 && (
+            <div className="flex items-center justify-center gap-2 rounded-2xl border-2 border-[#2b2038]/15 bg-white p-4 text-xs font-bold text-[#2b2038]/65">
+              <Loader2 className="h-4 w-4 animate-spin text-[#ff5a79]" />
+              <span>Loading LustWave Sources registry...</span>
+            </div>
+          )}
+
+          {availableRegistryEntries.map((entry) => (
+            <div
+              key={entry.url}
+              className="retro-card flex flex-col justify-between gap-3 rounded-2xl bg-gradient-to-r from-[#ffe5ec] via-[#fff9ee] to-[#e0f7fa] p-4 sm:flex-row sm:items-center"
+            >
               <div className="space-y-1">
                 <div className="flex items-center gap-1.5">
                   <Sparkles className="h-4 w-4 text-[#ff5a79]" aria-hidden="true" />
-                  <span className="font-display text-sm font-bold text-[#2b2038]">Unified Repo</span>
-                  <span className="rounded-md border border-[#2b2038] bg-[#ffd166] px-1.5 py-0.5 text-[10px] font-extrabold">
-                    8 Mirrors
-                  </span>
+                  <span className="font-display text-sm font-bold text-[#2b2038]">{entry.name}</span>
+                  {entry.author && (
+                    <span className="rounded-md border border-[#2b2038] bg-[#ffd166] px-1.5 py-0.5 text-[10px] font-extrabold">
+                      {entry.author}
+                    </span>
+                  )}
                 </div>
+                {entry.subtitle && (
+                  <p className="text-xs font-bold text-[#2b2038]/70">{entry.subtitle}</p>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={Boolean(busyKey)}
+                onClick={() => void handleRegistryInstall(entry)}
+                className="retro-btn font-display inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#ff5a79] px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
+              >
+                {busyKey === `reg:${entry.id}` ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Download className="h-3.5 w-3.5" />
+                )}
+                <span>Install {entry.name}</span>
+              </button>
+            </div>
+          ))}
+
+          {!loadingRegistry && repos.length === 0 && availableRegistryEntries.length === 0 && (
+            <div className="retro-card flex flex-col justify-between gap-3 rounded-2xl bg-gradient-to-r from-[#ffe5ec] via-[#fff9ee] to-[#e0f7fa] p-4 sm:flex-row sm:items-center">
+              <div className="space-y-1">
+                <span className="font-display text-sm font-bold text-[#2b2038]">Unified Repo</span>
                 <p className="text-xs font-bold text-[#2b2038]/70">
-                  Official 8-in-1 bundle with 4K, Uncensored, 1080p &amp; auto-failover.
+                  Install from the LustWave Sources registry.
                 </p>
               </div>
               <button
                 type="button"
                 disabled={Boolean(busyKey)}
-                onClick={() => void handleUnifiedQuickInstall()}
+                onClick={() => void handleRegistryInstall()}
                 className="retro-btn font-display inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#ff5a79] px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
               >
                 {busyKey === 'unified-quick' ? (
@@ -199,12 +251,6 @@ export function StoreModal({ open, onClose, onChanged }: StoreModalProps) {
                 <span>Install Unified Repo</span>
               </button>
             </div>
-          )}
-
-          {repos.length === 0 && hasUnifiedRepo === false && (
-            <p className="text-center text-xs font-bold text-[#2b2038]/55">
-              No repositories added yet. Install Unified Repo above or paste any repo link.
-            </p>
           )}
 
           {repos.map((repo) => (
