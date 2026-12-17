@@ -3,6 +3,7 @@ import confetti from 'canvas-confetti';
 import { ArrowLeft, Check, Clock, Eye, Film, Loader2, Play, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, buildCoverCandidates, mirrorLabel, playToySfx } from '../api';
+import { useProxyBase } from '../extensionRuntime';
 import type { Episode, MediaDetail, MediaItem } from '../types';
 import { RowCarousel } from './RowCarousel';
 
@@ -28,9 +29,10 @@ function markWatched(epId: string) {
 }
 
 function EpisodeThumb({ ep, fallbacks }: { ep: Episode; fallbacks: string[] }) {
+  const proxyBase = useProxyBase();
   const candidates = useMemo(
     () => buildCoverCandidates(ep.thumbnail, fallbacks, ep.activeSource),
-    [ep.thumbnail, ep.activeSource, fallbacks]
+    [ep.thumbnail, ep.activeSource, fallbacks, proxyBase]
   );
   const [idx, setIdx] = useState(0);
   useEffect(() => { setIdx(0); }, [ep.id, ep.thumbnail]);
@@ -75,6 +77,7 @@ export function DetailView({ seed, externalDetail, onBack, onSelectItem, onSearc
   const [candIdx, setCandIdx] = useState(0);
   const [watchedMap, setWatchedMap] = useState<Record<string, boolean>>(() => readWatched());
 
+  const proxyBase = useProxyBase();
   const coverCandidates = useMemo(
     () =>
       buildCoverCandidates(
@@ -83,7 +86,7 @@ export function DetailView({ seed, externalDetail, onBack, onSelectItem, onSearc
         detail?.activeSource || seed.activeSource,
         detail?.episodes?.map((e) => e.thumbnail)
       ),
-    [detail?.cover, detail?.coverFallbacks, detail?.activeSource, detail?.episodes, seed.cover, seed.coverFallbacks, seed.activeSource]
+    [detail?.cover, detail?.coverFallbacks, detail?.activeSource, detail?.episodes, seed.cover, seed.coverFallbacks, seed.activeSource, proxyBase]
   );
   const coverSrc = coverCandidates[candIdx];
 

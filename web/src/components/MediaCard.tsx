@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Ghost } from 'lucide-react';
 import { buildCoverCandidates, playToySfx } from '../api';
+import { useProxyBase } from '../extensionRuntime';
 import type { MediaItem } from '../types';
 
 interface MediaCardProps {
@@ -9,16 +10,15 @@ interface MediaCardProps {
 }
 
 export function MediaCard({ item, onSelect }: MediaCardProps) {
+  const proxyBase = useProxyBase();
   const candidates = useMemo(
     () => buildCoverCandidates(item.cover, item.coverFallbacks, item.activeSource),
-    [item.cover, item.coverFallbacks, item.activeSource]
+    [item.cover, item.coverFallbacks, item.activeSource, proxyBase]
   );
   const [candIdx, setCandIdx] = useState(0);
-  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     setCandIdx(0);
-    setLoaded(false);
   }, [item.id, item.cover]);
 
   const imgSrc = candidates[candIdx];
@@ -26,7 +26,6 @@ export function MediaCard({ item, onSelect }: MediaCardProps) {
   const displayGenres = item.genres.filter((g) => !/^uncensored$/i.test(g)).slice(0, 2);
 
   function handleImgError() {
-    setLoaded(false);
     setCandIdx((i) => i + 1);
   }
 
@@ -44,12 +43,10 @@ export function MediaCard({ item, onSelect }: MediaCardProps) {
           <img
             src={imgSrc}
             alt={cleanTitle}
-            loading="lazy"
             decoding="async"
             referrerPolicy="no-referrer"
-            onLoad={() => setLoaded(true)}
             onError={handleImgError}
-            className={`h-full w-full object-cover transition duration-300 group-hover:scale-[1.06] ${loaded ? 'opacity-100' : 'opacity-0'}`}
+            className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.06]"
           />
         ) : (
           <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 px-2 text-center text-[11px] font-extrabold text-[#2b2038]/45">

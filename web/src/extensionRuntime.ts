@@ -71,6 +71,8 @@ export interface HostFetchResult {
 export const isTauriApp = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
 let cachedProxyBase = '';
+const proxySubs = new Set<() => void>();
+
 export async function ensureProxyBase(): Promise<string> {
   if (!cachedProxyBase) {
     if (isTauriApp()) {
@@ -78,12 +80,23 @@ export async function ensureProxyBase(): Promise<string> {
     } else if (typeof window !== 'undefined') {
       cachedProxyBase = `${window.location.origin}/api/proxy`;
     }
+    for (const cb of proxySubs) cb();
   }
   return cachedProxyBase;
 }
 
 export function getCachedProxyBase(): string {
   return cachedProxyBase;
+}
+
+export function useProxyBase(): string {
+  return useSyncExternalStore(
+    (cb) => {
+      proxySubs.add(cb);
+      return () => proxySubs.delete(cb);
+    },
+    getCachedProxyBase
+  );
 }
 
 export async function hostHttpFetch(
@@ -486,6 +499,13 @@ async function ensureActiveHost(): Promise<SandboxedExtensionHost> {
   activePkgId = pkg.id;
   activeMeta = meta;
   return host;
+}
+
+if (typeof window !== 'undefined') {
+  void ensureProxyBase().catch(() => {});
+  if (pkgsState.length > 0) {
+    void ensureActiveHost().catch(() => {});
+  }
 }
 
 export function getMirrorDisplayName(code: string | null | undefined): string {
