@@ -23,6 +23,19 @@ pub struct RepoPackage {
     pub entry: String,
 }
 
+fn deserialize_priority<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let v: Option<serde_json::Value> = Option::deserialize(deserializer)?;
+    Ok(match v {
+        Some(serde_json::Value::Bool(b)) => b,
+        Some(serde_json::Value::Number(n)) => n.as_f64().unwrap_or(0.0) > 0.0,
+        Some(serde_json::Value::String(s)) => matches!(s.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes"),
+        _ => false,
+    })
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegistryRepoEntry {
@@ -30,6 +43,8 @@ pub struct RegistryRepoEntry {
     pub name: String,
     pub subtitle: Option<String>,
     pub author: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_priority")]
+    pub priority: bool,
     pub url: String,
 }
 
@@ -293,13 +308,15 @@ pub async fn fetch_registry_index(
         serde_json::from_str(&body).map_err(|e| format!("Invalid repo JSON: {}", e))?;
 
     if let Some(repos) = parsed.repos {
-        return Ok(repos
+        let mut out: Vec<RegistryRepoEntry> = repos
             .into_iter()
             .map(|mut r| {
                 r.url = resolve_entry_url(clean, &r.url);
                 r
             })
-            .collect());
+            .collect();
+        out.sort_by_key(|r| !r.priority);
+        return Ok(out);
     }
     if parsed.packages.is_some() {
         return Ok(vec![RegistryRepoEntry {
@@ -307,6 +324,7 @@ pub async fn fetch_registry_index(
             name: parsed.name.unwrap_or_else(|| "Repository".into()),
             subtitle: parsed.description,
             author: parsed.author,
+            priority: true,
             url: clean.to_string(),
         }]);
     }
@@ -424,7 +442,7 @@ pub async fn install_package(
     Ok((snapshot(store_dir), meta))
 }
 
-pub async fn install_unified(
+pub async fn install_recommended(
     client: &reqwest::Client,
     store_dir: &Path,
     provider_url: Option<&str>,
@@ -435,9 +453,9 @@ pub async fn install_unified(
             let entries = fetch_registry_index(client, Some(DEFAULT_REGISTRY_URL)).await?;
             let chosen = entries
                 .iter()
-                .find(|e| e.id == "unified-repo")
+                .find(|e| e.priority)
                 .or_else(|| entries.first())
-                .ok_or_else(|| "Registry has no Unified Repo entry".to_string())?;
+                .ok_or_else(|| "Registry has no repositories".to_string())?;
             chosen.url.clone()
         }
     };

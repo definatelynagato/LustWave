@@ -246,14 +246,14 @@ async fn ext_install_pkg(
 }
 
 #[tauri::command]
-async fn ext_install_unified(
+async fn ext_install_recommended(
     app: AppHandle,
     state: TauriState<'_, Arc<AppState>>,
     provider_url: Option<String>,
 ) -> Result<store::StoreSnapshot, String> {
     let dir = store_root(&app)?;
     let (snap, meta) =
-        store::install_unified(&state.client, &dir, provider_url.as_deref()).await?;
+        store::install_recommended(&state.client, &dir, provider_url.as_deref()).await?;
     if let Some(origins) = meta.origins {
         apply_origins_map(&state.origins, origins);
     }
@@ -957,7 +957,7 @@ pub fn run() {
             ext_fetch_registry,
             ext_add_repo,
             ext_install_pkg,
-            ext_install_unified,
+            ext_install_recommended,
             ext_uninstall_pkg,
             ext_remove_repo,
             ext_clear_home_cache,

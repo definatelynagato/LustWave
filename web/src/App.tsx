@@ -44,8 +44,9 @@ import {
   checkForUpdates,
   fetchRegistryIndex,
   installPackageFromRepo,
-  installUnifiedRepoOneTap,
+  installRecommendedRepo,
   useExtensions,
+  type RegistryRepoEntry,
   type UpdateCheckResult
 } from './extensionRuntime';
 import { DownloadWidget } from './components/DownloadWidget';
@@ -114,9 +115,10 @@ export function App() {
   const extSnap = useExtensions();
   const [storeOpen, setStoreOpen] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
-  const [unifiedLabel, setUnifiedLabel] = useState('13 Mirrors');
+  const [registryEntries, setRegistryEntries] = useState<RegistryRepoEntry[]>([]);
+  const [loadingRegistry, setLoadingRegistry] = useState(false);
   const [quickRepoUrl, setQuickRepoUrl] = useState('');
-  const [installingUnified, setInstallingUnified] = useState(false);
+  const [installingRepo, setInstallingRepo] = useState(false);
   const [reloadHomeKey, setReloadHomeKey] = useState(0);
 
   const [tab, setTab] = useState<NavTab>(initialRoute.tab);
@@ -207,26 +209,28 @@ export function App() {
     }
   }, [extSnap.hasInstalled]);
 
-  // Lazy background check for app release & extension updates + live registry label
+  // Lazy background check for app release & extension updates + dynamic priority registry entry
   useEffect(() => {
     if (!extSnap.ready) return;
     let alive = true;
+    if (!extSnap.hasInstalled && registryEntries.length === 0) {
+      setLoadingRegistry(true);
+      fetchRegistryIndex()
+        .then((entries) => {
+          if (alive) setRegistryEntries(entries);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (alive) setLoadingRegistry(false);
+        });
+    }
     const t = window.setTimeout(() => {
       checkForUpdates()
         .then((res) => {
           if (alive) setUpdateInfo(res);
         })
         .catch(() => {});
-      if (!extSnap.hasInstalled) {
-        fetchRegistryIndex()
-          .then((entries) => {
-            const u = entries.find((e) => e.id === 'unified-repo') || entries[0];
-            const m = u?.subtitle?.match(/(\d+\s*mirrors?)/i);
-            if (alive && m) setUnifiedLabel(m[1]);
-          })
-          .catch(() => {});
-      }
-    }, 600);
+    }, 1000);
     return () => {
       alive = false;
       window.clearTimeout(t);
@@ -273,29 +277,36 @@ export function App() {
     return () => { alive = false; };
   }, [extSnap.hasInstalled, reloadHomeKey]);
 
-  async function handleOneTapUnified() {
-    if (installingUnified) return;
-    setInstallingUnified(true);
+  const priorityRegistryEntry = useMemo(
+    () => registryEntries.find((e) => e.priority) || registryEntries[0] || null,
+    [registryEntries]
+  );
+
+  async function handleOneTapPriority() {
+    if (installingRepo) return;
+    setInstallingRepo(true);
     playToySfx('pop');
     try {
-      const pkg = await installUnifiedRepoOneTap();
+      const pkg = await installRecommendedRepo(priorityRegistryEntry?.url);
       clearApiCaches();
       playToySfx('fanfare');
       confetti({ particleCount: 90, spread: 80, origin: { y: 0.6 } });
-      toast(`Unified Repo installed! Loading all ${pkg.sourcesCount || 13} mirrors...`);
+      toast(
+        `${pkg.name} installed!${pkg.sourcesCount ? ` Loading all ${pkg.sourcesCount} mirrors...` : ''}`
+      );
       setReloadHomeKey((k) => k + 1);
     } catch (e) {
-      toast(`Failed to install Unified Repo: ${e instanceof Error ? e.message : String(e)}`);
+      toast(`Failed to install repository: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
-      setInstallingUnified(false);
+      setInstallingRepo(false);
     }
   }
 
   async function handleQuickCustomRepo(e: React.FormEvent) {
     e.preventDefault();
     const u = quickRepoUrl.trim();
-    if (!u || installingUnified) return;
-    setInstallingUnified(true);
+    if (!u || installingRepo) return;
+    setInstallingRepo(true);
     playToySfx('pop');
     try {
       const repo = await addOrRefreshRepo(u);
@@ -314,7 +325,7 @@ export function App() {
     } catch (err) {
       toast(`Invalid repo URL: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
-      setInstallingUnified(false);
+      setInstallingRepo(false);
     }
   }
 
@@ -804,25 +815,45 @@ export function App() {
                     Install a Source Repo to Start Watching
                   </h1>
                   <p className="mx-auto max-w-lg text-xs font-bold text-[#2b2038]/75 sm:text-sm">
-                    LustWave ships clean with zero built-in sites. Install the official{' '}
-                    <span className="font-extrabold text-[#ff5a79]">Unified Repo</span> ({unifiedLabel.toLowerCase()} in one pack) or paste your own repository URL below.
+                    {priorityRegistryEntry ? (
+                      <>
+                        LustWave ships clean with zero built-in sites. Install{' '}
+                        <span className="font-extrabold text-[#ff5a79]">{priorityRegistryEntry.name}</span>
+                        {priorityRegistryEntry.subtitle ? ` (${priorityRegistryEntry.subtitle})` : ''} from the official registry, or paste any repository URL below.
+                      </>
+                    ) : loadingRegistry ? (
+                      'Fetching recommended source repositories from the LustWave registry...'
+                    ) : (
+                      'LustWave ships clean with zero built-in sites. Open Store to browse repositories or paste any repo.json URL below.'
+                    )}
                   </p>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-center gap-3">
-                  <button
-                    type="button"
-                    disabled={installingUnified}
-                    onClick={() => void handleOneTapUnified()}
-                    className="retro-btn font-display inline-flex cursor-pointer items-center gap-2 rounded-2xl bg-[#ff5a79] px-6 py-3 text-sm font-bold text-white disabled:opacity-60"
-                  >
-                    {installingUnified ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Download className="h-4 w-4" />
-                    )}
-                    <span>{installingUnified ? 'Installing Unified Repo...' : `Install Unified Repo (${unifiedLabel})`}</span>
-                  </button>
+                  {priorityRegistryEntry ? (
+                    <button
+                      type="button"
+                      disabled={installingRepo}
+                      onClick={() => void handleOneTapPriority()}
+                      className="retro-btn font-display inline-flex cursor-pointer items-center gap-2 rounded-2xl bg-[#ff5a79] px-6 py-3 text-sm font-bold text-white disabled:opacity-60"
+                    >
+                      {installingRepo ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Download className="h-4 w-4" />
+                      )}
+                      <span>
+                        {installingRepo
+                          ? `Installing ${priorityRegistryEntry.name}...`
+                          : `Install ${priorityRegistryEntry.name}`}
+                      </span>
+                    </button>
+                  ) : loadingRegistry ? (
+                    <span className="inline-flex items-center gap-2 rounded-2xl border-2 border-[#2b2038] bg-white px-5 py-3 text-sm font-bold text-[#2b2038]">
+                      <Loader2 className="h-4 w-4 animate-spin text-[#ff5a79]" />
+                      <span>Loading Registry...</span>
+                    </span>
+                  ) : null}
 
                   <button
                     type="button"
@@ -850,7 +881,7 @@ export function App() {
                   />
                   <button
                     type="submit"
-                    disabled={installingUnified || !quickRepoUrl.trim()}
+                    disabled={installingRepo || !quickRepoUrl.trim()}
                     className="retro-btn font-display inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#2ec4b6] px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
                   >
                     <Plus className="h-3.5 w-3.5" />

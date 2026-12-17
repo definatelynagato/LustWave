@@ -11,7 +11,7 @@ import type {
   VideoStream
 } from './types';
 
-export const UNIFIED_REPO_URL =
+export const DEFAULT_REGISTRY_URL =
   'https://raw.githubusercontent.com/definatelynagato/LustWave-Sources/main/repo.json';
 
 const REPOS_KEY = 'lustwave.repos.v1';
@@ -33,6 +33,7 @@ export interface RegistryRepoEntry {
   name: string;
   subtitle?: string;
   author?: string;
+  priority?: boolean;
   url: string;
 }
 
@@ -537,20 +538,33 @@ export function getMirrorDisplayName(code: string | null | undefined): string {
   return 'Mirror';
 }
 
+function isPriorityFlag(v: unknown): boolean {
+  if (typeof v === 'boolean') return v;
+  if (typeof v === 'number') return v > 0;
+  if (typeof v === 'string') return ['true', '1', 'yes'].includes(v.trim().toLowerCase());
+  return false;
+}
+
 // --- Repo & Package Store Operations ---
-export async function fetchRegistryIndex(registryUrl = UNIFIED_REPO_URL): Promise<RegistryRepoEntry[]> {
+export async function fetchRegistryIndex(registryUrl = DEFAULT_REGISTRY_URL): Promise<RegistryRepoEntry[]> {
   if (isTauriApp()) {
     return invoke<RegistryRepoEntry[]>('ext_fetch_registry', { url: registryUrl });
   }
   const cleanUrl = registryUrl.trim();
   const res = await hostHttpFetch(cleanUrl, { timeoutMs: 15000 });
   if (!res.ok) throw new Error(`HTTP ${res.status} fetching registry`);
-  const parsed = JSON.parse(res.body) as { repos?: RegistryRepoEntry[]; packages?: RepoPackage[] };
+  const parsed = JSON.parse(res.body.replace(/^\uFEFF/, '')) as { repos?: RegistryRepoEntry[]; packages?: RepoPackage[]; id?: string; name?: string; description?: string; author?: string };
   if (Array.isArray(parsed?.repos)) {
-    return parsed.repos.map((r) => ({ ...r, url: new URL(r.url, cleanUrl).toString() }));
+    const out = parsed.repos.map((r) => ({
+      ...r,
+      priority: isPriorityFlag(r.priority),
+      url: new URL(r.url, cleanUrl).toString()
+    }));
+    out.sort((a, b) => Number(Boolean(b.priority)) - Number(Boolean(a.priority)));
+    return out;
   }
   if (Array.isArray(parsed?.packages)) {
-    return [{ id: 'custom', name: 'Repository', url: cleanUrl }];
+    return [{ id: parsed.id || 'custom', name: parsed.name || 'Repository', subtitle: parsed.description, author: parsed.author, priority: true, url: cleanUrl }];
   }
   throw new Error('Invalid registry repo.json (missing repos array)');
 }
@@ -634,25 +648,19 @@ export async function installPackageFromRepo(repoUrl: string, pkg: RepoPackage):
   return installed;
 }
 
-export async function installUnifiedRepoOneTap(providerUrl?: string): Promise<InstalledPackage> {
+export async function installRecommendedRepo(providerUrl?: string): Promise<InstalledPackage> {
   if (isTauriApp()) {
-    const snap = await invoke<RustStoreSnapshot>('ext_install_unified', { providerUrl: providerUrl || null });
+    const snap = await invoke<RustStoreSnapshot>('ext_install_recommended', { providerUrl: providerUrl || null });
     applyRustSnapshot(snap);
-    return snap.packages[0] || {
-      id: 'unified-repo',
-      repoUrl: providerUrl || UNIFIED_REPO_URL,
-      name: 'Unified Repo',
-      version: '1.0.0',
-      entry: '',
-      installedAt: Date.now()
-    };
+    if (!snap.packages[0]) throw new Error('No extension package installed');
+    return snap.packages[0];
   }
 
   let targetUrl = providerUrl;
   if (!targetUrl) {
-    const entries = await fetchRegistryIndex(UNIFIED_REPO_URL);
-    const hit = entries.find((e) => e.id === 'unified-repo') || entries[0];
-    if (!hit?.url) throw new Error('Registry has no Unified Repo entry');
+    const entries = await fetchRegistryIndex(DEFAULT_REGISTRY_URL);
+    const hit = entries.find((e) => e.priority) || entries[0];
+    if (!hit?.url) throw new Error('Registry has no repositories');
     targetUrl = hit.url;
   }
   const repo = await addOrRefreshRepo(targetUrl);

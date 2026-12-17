@@ -17,8 +17,8 @@
 
 ## Highlights
 
-- **Clean App + External Repos** — LustWave ships with zero built-in sites. Open **Store** (or use the first-run prompt) to install **Unified Repo** or paste any custom `repo.json` link.
-- **Sandboxed Extension Runner** — Extensions run inside an isolated Worker with host-bridged HTTP and dynamic proxy origins.
+- **Clean App + External Repos** — LustWave ships with zero built-in sites. Open **Store** (or use the first-run prompt) to install any priority-featured repository from the registry or paste any custom `repo.json` link.
+- **Sandboxed Rust Extension Runner** — Extensions run inside an isolated Rust QuickJS VM (`rquickjs`) with pooled HTTP/2 (`reqwest`) and dynamic proxy origins.
 - **Smart Auto-Failover (20s Timeout)** — If a mirror stalls or fails, playback automatically hops to the next working mirror.
 - **Direct Offline Downloads** — Saves episodes straight into your OS **Downloads** folder with a movable live circular progress bubble.
 - **Auto-Landscape Fullscreen** — Native landscape orientation lock on Android fullscreen.
@@ -27,11 +27,11 @@
 ## Getting Sources (Registry & Providers)
 
 **LustWave** keeps a clean 3-layer separation:
-1. **`LustWave`** — Pure native app + sandboxed Worker runtime + **Store** UI (zero providers bundled).
-2. **[`LustWave-Sources`](https://github.com/definatelynagato/LustWave-Sources)** — Pure registry index (`repo.json` listing community repositories).
-3. **[`Unified-Provider`](https://github.com/definatelynagato/Unified-Provider)** — 13-mirror provider package indexed inside `LustWave-Sources`.
+1. **`LustWave`** — Pure native app + Rust QuickJS runtime + **Store** UI (zero providers hardcoded or bundled).
+2. **[`LustWave-Sources`](https://github.com/definatelynagato/LustWave-Sources)** — Pure registry index (`repo.json` listing community repositories & `priority: true` default).
+3. **External Providers** — Dynamically fetched from `LustWave-Sources` (or any custom `repo.json` URL).
 
-On first launch, tap **Install Unified Repo** (automatically fetched via the `LustWave-Sources` registry) or open **Store** and paste any registry/provider `repo.json` link.
+On first launch, LustWave automatically surfaces the priority-marked repository from `LustWave-Sources` (or open **Store** to paste any `repo.json` link).
 
 ## Builds
 

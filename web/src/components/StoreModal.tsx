@@ -19,7 +19,7 @@ import {
   checkForUpdates,
   fetchRegistryIndex,
   installPackageFromRepo,
-  installUnifiedRepoOneTap,
+  installRecommendedRepo,
   removeRepo,
   uninstallPackage,
   useExtensions,
@@ -108,17 +108,17 @@ export function StoreModal({ open, updateInfo, onUpdateInfo, onClose, onChanged 
     }
   }
 
-  async function handleRegistryInstall(entry?: RegistryRepoEntry) {
-    const key = entry ? `reg:${entry.id}` : 'unified-quick';
+  async function handleRegistryInstall(entry: RegistryRepoEntry) {
+    const key = `reg:${entry.id}`;
     if (busyKey) return;
     setBusyKey(key);
     playToySfx('pop');
     try {
-      await installUnifiedRepoOneTap(entry?.url);
+      await installRecommendedRepo(entry.url);
       clearApiCaches();
       playToySfx('fanfare');
       confetti({ particleCount: 70, spread: 75, origin: { y: 0.6 } });
-      toast(`${entry?.name || 'Unified Repo'} installed!`);
+      toast(`${entry.name} installed!`);
       onChanged();
       onClose();
     } catch (err) {
@@ -261,9 +261,14 @@ export function StoreModal({ open, updateInfo, onUpdateInfo, onClose, onChanged 
               className="retro-card flex flex-col justify-between gap-3 rounded-2xl bg-gradient-to-r from-[#ffe5ec] via-[#fff9ee] to-[#e0f7fa] p-4 sm:flex-row sm:items-center"
             >
               <div className="space-y-1">
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <Sparkles className="h-4 w-4 text-[#ff5a79]" aria-hidden="true" />
                   <span className="font-display text-sm font-bold text-[#2b2038]">{entry.name}</span>
+                  {entry.priority && (
+                    <span className="rounded-md border border-[#2b2038] bg-[#2ec4b6] px-1.5 py-0.5 text-[10px] font-extrabold text-white">
+                      Recommended
+                    </span>
+                  )}
                   {entry.author && (
                     <span className="rounded-md border border-[#2b2038] bg-[#ffd166] px-1.5 py-0.5 text-[10px] font-extrabold">
                       {entry.author}
@@ -291,25 +296,23 @@ export function StoreModal({ open, updateInfo, onUpdateInfo, onClose, onChanged 
           ))}
 
           {!loadingRegistry && repos.length === 0 && availableRegistryEntries.length === 0 && (
-            <div className="retro-card flex flex-col justify-between gap-3 rounded-2xl bg-gradient-to-r from-[#ffe5ec] via-[#fff9ee] to-[#e0f7fa] p-4 sm:flex-row sm:items-center">
-              <div className="space-y-1">
-                <span className="font-display text-sm font-bold text-[#2b2038]">Unified Repo</span>
-                <p className="text-xs font-bold text-[#2b2038]/70">
-                  Install from the LustWave Sources registry.
-                </p>
-              </div>
+            <div className="flex flex-col justify-between gap-3 rounded-2xl border-2 border-[#2b2038]/20 bg-white p-4 sm:flex-row sm:items-center">
+              <p className="text-xs font-bold text-[#2b2038]/70">
+                Could not load official registry right now. Retry below or paste any custom repo link above.
+              </p>
               <button
                 type="button"
-                disabled={Boolean(busyKey)}
-                onClick={() => void handleRegistryInstall()}
-                className="retro-btn font-display inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#ff5a79] px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
+                onClick={() => {
+                  setLoadingRegistry(true);
+                  fetchRegistryIndex()
+                    .then((entries) => setRegistryEntries(entries))
+                    .catch((err) => toast(`Registry error: ${err instanceof Error ? err.message : String(err)}`))
+                    .finally(() => setLoadingRegistry(false));
+                }}
+                className="retro-btn font-display inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-[#ffd166] px-3.5 py-2 text-xs font-bold text-[#2b2038]"
               >
-                {busyKey === 'unified-quick' ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Download className="h-3.5 w-3.5" />
-                )}
-                <span>Install Unified Repo</span>
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>Retry Registry</span>
               </button>
             </div>
           )}
