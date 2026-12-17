@@ -1,0 +1,149 @@
+name: Build LustWave
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag to upload assets to (e.g. v1.0.0)'
+        required: false
+        default: 'v1.0.0'
+      publish_release:
+        description: 'Upload built EXE & APK to GitHub Release'
+        type: boolean
+        required: false
+        default: true
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Windows x64 Portable (EXE)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: web/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: web/src-tauri
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          Set-Location web
+          npm ci
+
+      - name: Build Windows portable EXE (Rust + Tauri)
+        shell: pwsh
+        run: |
+          Set-Location web
+          npx tauri build --no-bundle
+
+      - name: Stage Windows binary
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-release | Out-Null
+          Copy-Item web/src-tauri/target/release/LustWave.exe dist-release/LustWave.exe -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LustWave-Windows-Portable
+          path: dist-release/LustWave.exe
+          if-no-files-found: error
+
+  build-android:
+    name: Android Universal R8 (APK)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: web/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK & NDK
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-37" "build-tools;36.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: web/src-tauri
+
+      - name: Prepare Gradle wrapper & install dependencies
+        run: |
+          sed -i 's/\r$//' web/src-tauri/gen/android/gradlew
+          chmod +x web/src-tauri/gen/android/gradlew
+          cd web
+          npm ci
+
+      - name: Build Universal R8 APK (Rust + Tauri + Gradle)
+        run: |
+          cd web
+          npx tauri android build --apk
+
+      - name: Stage Android APK
+        run: |
+          mkdir -p dist-release
+          cp web/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk dist-release/LustWave.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LustWave-Android-Universal
+          path: dist-release/LustWave.apk
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish to GitHub Release
+    needs: [build-windows, build-android]
+    if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: LustWave-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Upload binaries to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.release_tag }}
+        run: |
+          ls -lh release-assets
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/LustWave.exe release-assets/LustWave.apk --clobber
+          else
+            gh release create "$TAG" release-assets/LustWave.exe release-assets/LustWave.apk banner.png \
+              --title "LustWave $TAG" \
+              --notes "Built via GitHub Actions CI (Rust + Tauri)"
+          fi
