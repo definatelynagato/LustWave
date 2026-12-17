@@ -1,0 +1,365 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light dark;
+  --ink: #2b2038;
+  --cream: #fff9ee;
+  --card: #ffffff;
+  --butter: #ffd166;
+  --coral: #ff5a79;
+  --sky: #4cc9f0;
+  --mint: #2ec4b6;
+  --grape: #9b5de5;
+  --scrollbar-thumb: #ff5a79;
+  --scrollbar-track: #ffefd5;
+  --spring-bounce: linear(0, 0.214 14.7%, 0.386 23.7%, 0.598 31.9%, 0.999 44.7%, 0.807 52.6%, 0.762 56%, 0.747 59.4%, 0.758 62.4%, 0.793 65.6%, 0.999 77.4%, 0.961 81.2%, 0.949 84.8%, 0.956 88%, 0.993 95.5%, 1);
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  accent-color: #ff5a79;
+
+  &:has(> head > meta[name="color-scheme"][content="dark"]) {
+    color-scheme: dark;
+  }
+  &:has(> head > meta[name="color-scheme"][content="light"]) {
+    color-scheme: light;
+  }
+}
+
+:root[data-theme="dark"] {
+  --ink: #f4ecff;
+  --cream: #15101f;
+  --card: #231b33;
+  --scrollbar-track: #221933;
+}
+
+:root[data-theme="dark"] body {
+  background-color: #15101f;
+  background-image:
+    radial-gradient(rgba(255, 255, 255, 0.055) 1.25px, transparent 1.25px),
+    radial-gradient(circle at 8% 12%, rgba(155, 93, 229, 0.22) 0, transparent 36%),
+    radial-gradient(circle at 92% 16%, rgba(76, 201, 240, 0.16) 0, transparent 34%),
+    radial-gradient(circle at 50% 90%, rgba(255, 90, 121, 0.14) 0, transparent 42%);
+  background-size: 22px 22px, auto, auto, auto;
+  color: #f4ecff;
+}
+
+:root[data-theme="dark"] .retro-card {
+  border-color: #3d3158;
+  box-shadow: 0 5px 0 #0c0814;
+}
+
+:root[data-theme="dark"] .retro-card:hover {
+  border-color: #b79ced;
+  box-shadow: 0 8px 0 #0c0814;
+}
+
+:root[data-theme="dark"] .retro-panel,
+:root[data-theme="dark"] .retro-btn {
+  border-color: #4f4070;
+  box-shadow: 0 4px 0 #0c0814;
+}
+
+:root[data-theme="dark"] header {
+  border-color: #453763 !important;
+  background-color: rgba(29, 22, 43, 0.95) !important;
+}
+
+:root[data-theme="dark"] header > div:last-child {
+  border-color: #372b4f !important;
+  background-color: rgba(22, 16, 33, 0.92) !important;
+}
+
+:root[data-theme="dark"] .bg-white {
+  background-color: #241c35 !important;
+}
+
+:root[data-theme="dark"] .bg-\[\#fff9ee\],
+:root[data-theme="dark"] .bg-\[\#fff9ee\]\/90 {
+  background-color: #1c152b !important;
+}
+
+:root[data-theme="dark"] .bg-\[\#f5efe0\],
+:root[data-theme="dark"] .bg-\[\#f3ead8\],
+:root[data-theme="dark"] .bg-\[\#fff3c4\]\/75 {
+  background-color: #2c2341 !important;
+}
+
+:root[data-theme="dark"] .from-\[\#fff3c4\] {
+  --tw-gradient-from: #2d213d !important;
+  --tw-gradient-via: #211932 !important;
+  --tw-gradient-to: #1b283b !important;
+}
+
+:root[data-theme="dark"] .text-\[\#2b2038\] {
+  color: #f4ecff !important;
+}
+
+:root[data-theme="dark"] .text-\[\#2b2038\]\/80,
+:root[data-theme="dark"] .text-\[\#2b2038\]\/75,
+:root[data-theme="dark"] .text-\[\#2b2038\]\/70,
+:root[data-theme="dark"] .text-\[\#2b2038\]\/65,
+:root[data-theme="dark"] .text-\[\#2b2038\]\/60,
+:root[data-theme="dark"] .text-\[\#2b2038\]\/55,
+:root[data-theme="dark"] .text-\[\#2b2038\]\/50,
+:root[data-theme="dark"] .text-\[\#2b2038\]\/45,
+:root[data-theme="dark"] .text-\[\#2b2038\]\/40 {
+  color: rgba(244, 236, 255, 0.72) !important;
+}
+
+:root[data-theme="dark"] .border-\[\#e6dcc8\],
+:root[data-theme="dark"] .border-\[\#e0d5be\],
+:root[data-theme="dark"] .border-\[\#dfd3bb\] {
+  border-color: #463865 !important;
+}
+
+/* Keep crisp dark ink on bright yellow/cyan surfaces while keeping dark/coral pill badges white */
+:root[data-theme="dark"] .bg-\[\#ffd166\],
+:root[data-theme="dark"] .bg-\[\#4cc9f0\],
+:root[data-theme="dark"] .bg-\[\#4cc9f0\]\/90,
+:root[data-theme="dark"] .bg-\[\#fff9ee\] .text-\[\#2b2038\].bg-\[\#ffd166\] {
+  color: #2b2038 !important;
+}
+
+:root[data-theme="dark"] .bg-\[\#ffd166\] > :not(.bg-\[\#2b2038\]):not(.bg-\[\#ff5a79\]):not(.text-white),
+:root[data-theme="dark"] .bg-\[\#4cc9f0\] > :not(.bg-\[\#2b2038\]):not(.bg-\[\#ff5a79\]):not(.text-white),
+:root[data-theme="dark"] .bg-\[\#4cc9f0\]\/90 > :not(.bg-\[\#2b2038\]):not(.bg-\[\#ff5a79\]):not(.text-white) {
+  color: #2b2038 !important;
+}
+
+:root[data-theme="dark"] .bg-\[\#2b2038\].text-white,
+:root[data-theme="dark"] .bg-\[\#ff5a79\].text-white {
+  color: #ffffff !important;
+}
+
+:root[data-theme="dark"] .bg-\[\#2b2038\].text-white {
+  border: 1px solid #6b5896;
+}
+
+:root[data-theme="dark"] input::placeholder {
+  color: rgba(244, 236, 255, 0.45) !important;
+}
+
+@supports not (scrollbar-color: auto) {
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 999px;
+  }
+  ::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+}
+
+html,
+body {
+  background-color: var(--cream);
+  background-image:
+    radial-gradient(rgba(43, 32, 56, 0.065) 1.25px, transparent 1.25px),
+    radial-gradient(circle at 8% 12%, rgba(255, 209, 102, 0.36) 0, transparent 36%),
+    radial-gradient(circle at 92% 16%, rgba(76, 201, 240, 0.26) 0, transparent 34%),
+    radial-gradient(circle at 50% 90%, rgba(255, 90, 121, 0.16) 0, transparent 42%);
+  background-size: 22px 22px, auto, auto, auto;
+  color: var(--ink);
+  font-family: 'Nunito', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.font-display {
+  font-family: 'Fredoka', 'Nunito', ui-rounded, sans-serif;
+}
+
+/* Tactile Cartoon Arcade buttons & panels */
+.retro-card {
+  border: 2px solid #dfd3bb;
+  box-shadow: 0 5px 0 #dfd3bb;
+  transition: transform 0.24s ease-out, box-shadow 0.24s ease-out, border-color 0.15s ease;
+  transition-timing-function: var(--spring-bounce);
+}
+
+.retro-card:hover {
+  transform: translateY(-4px) rotate(-0.4deg);
+  border-color: var(--ink);
+  box-shadow: 0 8px 0 var(--ink);
+}
+
+.retro-card::after {
+  content: '';
+  position: absolute;
+  inset: -40%;
+  background: linear-gradient(
+    115deg,
+    transparent 42%,
+    rgba(255, 255, 255, 0.42) 50%,
+    transparent 58%
+  );
+  transform: translateX(-110%);
+  pointer-events: none;
+  transition: transform 0.55s ease-out;
+}
+
+.retro-card:hover::after {
+  transform: translateX(110%);
+}
+
+.retro-panel {
+  border: 2.5px solid var(--ink);
+  box-shadow: 0 6px 0 rgba(43, 32, 56, 0.16);
+}
+
+.retro-btn {
+  border: 2.5px solid var(--ink);
+  box-shadow: 0 4px 0 var(--ink);
+  transition: transform 0.18s ease-out, box-shadow 0.18s ease-out, background-color 0.15s ease;
+  transition-timing-function: var(--spring-bounce);
+}
+
+.retro-btn:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 0 var(--ink);
+}
+
+.retro-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 var(--ink);
+}
+
+/* Horizontal carousel scrollability fade hints (Modern Web Guidance) */
+@property --fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@supports (animation-timeline: scroll(self inline)) {
+  .row-fade-scroller {
+    --fade-size: 2.25rem;
+    scroll-padding-inline: var(--fade-size);
+    mask:
+      linear-gradient(black, black) no-clip subtract,
+      linear-gradient(to right, black, transparent) 0 0 / var(--fade-start) 100% no-repeat no-clip,
+      linear-gradient(to right, transparent, black) 100% 0 / var(--fade-end) 100% no-repeat no-clip;
+    animation: reveal-fade-start linear both, hide-fade-end linear both;
+    animation-timeline: scroll(self inline);
+    animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
+  }
+}
+
+@keyframes reveal-fade-start {
+  to { --fade-start: var(--fade-size); }
+}
+
+@keyframes hide-fade-end {
+  from { --fade-end: var(--fade-size); }
+}
+
+/* Page scroll progress indicator along top edge */
+@supports (animation-timeline: scroll(root)) {
+  .scroll-progress-bar {
+    transform-origin: left center;
+    transform: scaleX(0);
+    animation: page-progress linear both;
+    animation-timeline: scroll(root);
+  }
+}
+
+@keyframes page-progress {
+  to { transform: scaleX(1); }
+}
+
+/* Hero countdown bar */
+@keyframes hero-fill {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+/* Easter egg effects & compositor motion */
+@keyframes barrel-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes slide-pop {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .do-barrel-roll {
+    animation: barrel-spin 0.85s ease-in-out 1;
+  }
+  .do-flip {
+    transform: rotate(180deg);
+    transition: transform 0.5s ease-in-out;
+  }
+  .hero-animate {
+    animation: slide-pop 0.28s ease-out both;
+  }
+  .hero-timer-bar {
+    transform-origin: left center;
+    animation: hero-fill 5.2s linear forwards;
+  }
+}
+
+.hacker-tint {
+  filter: hue-rotate(85deg) contrast(1.06) saturate(1.15);
+}
+
+/* Native top-layer modal entry + scroll lock + backdrop containment */
+html:has(dialog[open]) {
+  overflow: hidden;
+}
+
+dialog:modal {
+  overscroll-behavior: contain;
+  transition: opacity 0.2s ease-out, display 0.2s allow-discrete, overlay 0.2s allow-discrete;
+  opacity: 1;
+}
+
+@starting-style {
+  dialog:modal {
+    opacity: 0;
+  }
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgba(43, 32, 56, 0.58);
+  backdrop-filter: blur(8px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .retro-card,
+  .retro-btn,
+  dialog:modal {
+    transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+  }
+  .retro-card:hover,
+  .retro-btn:hover:not(:disabled),
+  .retro-btn:active:not(:disabled) {
+    transform: none;
+  }
+  .retro-card::after {
+    display: none;
+  }
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

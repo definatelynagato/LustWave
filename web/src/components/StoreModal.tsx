@@ -1,0 +1,329 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import confetti from 'canvas-confetti';
+import {
+  Check,
+  Download,
+  Loader2,
+  PackageCheck,
+  Plus,
+  RefreshCw,
+  Sparkles,
+  Store,
+  Trash2,
+  X
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { clearApiCaches, playToySfx } from '../api';
+import {
+  UNIFIED_REPO_URL,
+  addOrRefreshRepo,
+  installPackageFromRepo,
+  installUnifiedRepoOneTap,
+  removeRepo,
+  uninstallPackage,
+  useExtensions,
+  type RepoPackage
+} from '../extensionRuntime';
+
+interface StoreModalProps {
+  open: boolean;
+  onClose: () => void;
+  onChanged: () => void;
+}
+
+export function StoreModal({ open, onClose, onChanged }: StoreModalProps) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const { repos, packages } = useExtensions();
+  const [repoInput, setRepoInput] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    const dlg = dialogRef.current;
+    if (!dlg) return;
+    if (open && !dlg.open) dlg.showModal();
+    else if (!open && dlg.open) dlg.close();
+  }, [open]);
+
+  if (!open) return null;
+
+  const installedIds = new Set(packages.map((p) => p.id));
+  const hasUnifiedRepo = repos.some((r) => r.url === UNIFIED_REPO_URL);
+
+  async function handleAddRepo(e: FormEvent) {
+    e.preventDefault();
+    const url = repoInput.trim();
+    if (!url || adding) return;
+    setAdding(true);
+    playToySfx('pop');
+    try {
+      const repo = await addOrRefreshRepo(url);
+      setRepoInput('');
+      toast(`Added ${repo.name} (${repo.packages.length} package${repo.packages.length === 1 ? '' : 's'})`);
+    } catch (err) {
+      toast(`Could not load repo: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setAdding(false);
+    }
+  }
+
+  async function handleUnifiedQuickInstall() {
+    if (busyKey) return;
+    setBusyKey('unified-quick');
+    playToySfx('pop');
+    try {
+      await installUnifiedRepoOneTap();
+      clearApiCaches();
+      playToySfx('fanfare');
+      confetti({ particleCount: 70, spread: 75, origin: { y: 0.6 } });
+      toast('Unified Repo installed! Loading catalog...');
+      onChanged();
+      onClose();
+    } catch (err) {
+      toast(`Install failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleInstallPkg(repoUrl: string, pkg: RepoPackage) {
+    if (busyKey) return;
+    setBusyKey(`pkg:${pkg.id}`);
+    playToySfx('pop');
+    try {
+      await installPackageFromRepo(repoUrl, pkg);
+      clearApiCaches();
+      playToySfx('fanfare');
+      toast(`${pkg.name} installed!`);
+      onChanged();
+    } catch (err) {
+      toast(`Install failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function handleRefreshRepo(url: string) {
+    if (busyKey) return;
+    setBusyKey(`ref:${url}`);
+    playToySfx('pop');
+    try {
+      const repo = await addOrRefreshRepo(url);
+      toast(`Refreshed ${repo.name}`);
+    } catch (err) {
+      toast(`Refresh failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  return (
+    <dialog
+      ref={dialogRef}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      className="fixed inset-0 m-0 flex h-[100dvh] max-h-none w-screen max-w-none items-center justify-center border-0 bg-black/45 p-3 backdrop-blur-xs outline-none"
+    >
+      <div className="retro-panel flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl bg-[#fff9ee] text-[#2b2038]">
+        <div className="flex items-center justify-between gap-3 border-b-2 border-[#2b2038] bg-[#ffd166] px-4 py-3 sm:px-5">
+          <div className="flex items-center gap-2.5">
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl border-2 border-[#2b2038] bg-[#ff5a79] text-white">
+              <Store className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <div>
+              <h2 className="font-display text-base font-bold">LustWave Store</h2>
+              <p className="text-[11px] font-bold opacity-75">
+                Install source repositories — keeps the app clean
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              playToySfx('pop');
+              onClose();
+            }}
+            aria-label="Close store"
+            className="retro-btn cursor-pointer rounded-xl bg-[#ff5a79] p-1.5 text-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
+          <form onSubmit={handleAddRepo} className="flex flex-col gap-2 sm:flex-row">
+            <input
+              type="url"
+              value={repoInput}
+              onChange={(e) => setRepoInput(e.target.value)}
+              placeholder="Paste repository URL (https://.../repo.json)"
+              className="flex-1 rounded-xl border-2 border-[#2b2038] bg-white px-3 py-2 text-xs font-bold text-[#2b2038] placeholder:text-[#2b2038]/40 focus:outline-none focus:ring-2 focus:ring-[#4cc9f0]"
+            />
+            <button
+              type="submit"
+              disabled={adding || !repoInput.trim()}
+              className="retro-btn font-display inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#2ec4b6] px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
+            >
+              {adding ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+              <span>Add Repo</span>
+            </button>
+          </form>
+
+          {!hasUnifiedRepo && (
+            <div className="retro-card flex flex-col justify-between gap-3 rounded-2xl bg-gradient-to-r from-[#ffe5ec] via-[#fff9ee] to-[#e0f7fa] p-4 sm:flex-row sm:items-center">
+              <div className="space-y-1">
+                <div className="flex items-center gap-1.5">
+                  <Sparkles className="h-4 w-4 text-[#ff5a79]" aria-hidden="true" />
+                  <span className="font-display text-sm font-bold text-[#2b2038]">Unified Repo</span>
+                  <span className="rounded-md border border-[#2b2038] bg-[#ffd166] px-1.5 py-0.5 text-[10px] font-extrabold">
+                    8 Mirrors
+                  </span>
+                </div>
+                <p className="text-xs font-bold text-[#2b2038]/70">
+                  Official 8-in-1 bundle with 4K, Uncensored, 1080p &amp; auto-failover.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={Boolean(busyKey)}
+                onClick={() => void handleUnifiedQuickInstall()}
+                className="retro-btn font-display inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[#ff5a79] px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
+              >
+                {busyKey === 'unified-quick' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Download className="h-3.5 w-3.5" />
+                )}
+                <span>Install Unified Repo</span>
+              </button>
+            </div>
+          )}
+
+          {repos.length === 0 && hasUnifiedRepo === false && (
+            <p className="text-center text-xs font-bold text-[#2b2038]/55">
+              No repositories added yet. Install Unified Repo above or paste any repo link.
+            </p>
+          )}
+
+          {repos.map((repo) => (
+            <div key={repo.url} className="space-y-2.5 rounded-2xl border-2 border-[#2b2038] bg-white p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <h3 className="font-display truncate text-sm font-bold">{repo.name}</h3>
+                    {repo.author && (
+                      <span className="rounded-md bg-[#f5efe0] px-1.5 py-0.5 text-[10px] font-extrabold text-[#2b2038]/75">
+                        {repo.author}
+                      </span>
+                    )}
+                  </div>
+                  <p className="truncate text-[11px] font-bold text-[#2b2038]/50">{repo.url}</p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={Boolean(busyKey)}
+                    onClick={() => void handleRefreshRepo(repo.url)}
+                    title="Refresh repo"
+                    className="retro-btn cursor-pointer rounded-xl bg-[#fff9ee] p-1.5 text-[#2b2038]"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${busyKey === `ref:${repo.url}` ? 'animate-spin' : ''}`} />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(busyKey)}
+                    onClick={() => {
+                      playToySfx('pop');
+                      removeRepo(repo.url);
+                      clearApiCaches();
+                      onChanged();
+                      toast(`Removed ${repo.name}`);
+                    }}
+                    title="Remove repo"
+                    className="retro-btn cursor-pointer rounded-xl bg-[#ffe5ec] p-1.5 text-[#ff5a79]"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                {repo.packages.map((pkg) => {
+                  const isInstalled = installedIds.has(pkg.id);
+                  const isBusy = busyKey === `pkg:${pkg.id}`;
+                  return (
+                    <div
+                      key={pkg.id}
+                      className="flex flex-col justify-between gap-2 rounded-xl border border-[#2b2038]/20 bg-[#fff9ee] p-2.5 sm:flex-row sm:items-center"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <PackageCheck
+                            className={`h-4 w-4 shrink-0 ${isInstalled ? 'text-[#2ec4b6]' : 'text-[#2b2038]/40'}`}
+                          />
+                          <span className="font-display truncate text-xs font-bold">{pkg.name}</span>
+                          <span className="rounded bg-[#2b2038] px-1.5 py-0.5 text-[10px] font-bold text-white">
+                            v{pkg.version}
+                          </span>
+                          {pkg.sourcesCount && (
+                            <span className="rounded bg-[#ffd166] px-1.5 py-0.5 text-[10px] font-extrabold text-[#2b2038]">
+                              {pkg.sourcesCount} mirrors
+                            </span>
+                          )}
+                        </div>
+                        {(pkg.subtitle || pkg.description) && (
+                          <p className="mt-0.5 text-[11px] font-bold text-[#2b2038]/65">
+                            {pkg.subtitle || pkg.description}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={Boolean(busyKey)}
+                          onClick={() => void handleInstallPkg(repo.url, pkg)}
+                          className={`retro-btn font-display inline-flex cursor-pointer items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-bold ${
+                            isInstalled ? 'bg-[#4cc9f0] text-[#2b2038]' : 'bg-[#2ec4b6] text-white'
+                          }`}
+                        >
+                          {isBusy ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : isInstalled ? (
+                            <RefreshCw className="h-3.5 w-3.5" />
+                          ) : (
+                            <Download className="h-3.5 w-3.5" />
+                          )}
+                          <span>{isInstalled ? 'Update' : 'Install'}</span>
+                        </button>
+                        {isInstalled && (
+                          <button
+                            type="button"
+                            disabled={Boolean(busyKey)}
+                            onClick={() => {
+                              playToySfx('pop');
+                              uninstallPackage(pkg.id);
+                              clearApiCaches();
+                              onChanged();
+                              toast(`Uninstalled ${pkg.name}`);
+                            }}
+                            className="retro-btn font-display inline-flex cursor-pointer items-center gap-1 rounded-xl bg-white px-2.5 py-1.5 text-xs font-bold text-[#ff5a79]"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                            <span>Remove</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </dialog>
+  );
+}

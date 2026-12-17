@@ -1,0 +1,24 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+dist-release/
+releases/
+.env
+.env.*
+
+# Rust / Tauri
+web/src-tauri/target/
+web/src-tauri/gen/android/.gradle/
+web/src-tauri/gen/android/.kotlin/
+web/src-tauri/gen/android/.tauri/
+web/src-tauri/gen/android/build/
+web/src-tauri/gen/android/buildSrc/build/
+web/src-tauri/gen/android/buildSrc/.gradle/
+web/src-tauri/gen/android/app/build/
+web/src-tauri/gen/android/app/src/main/assets/
+web/src-tauri/gen/android/app/src/main/jniLibs/
+*.apk
+*.aab
+*.exe
+*.keystore
+*.jks
