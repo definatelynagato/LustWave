@@ -41,9 +41,11 @@ import {
 } from './api';
 import {
   addOrRefreshRepo,
+  checkForUpdates,
   installPackageFromRepo,
   installUnifiedRepoOneTap,
-  useExtensions
+  useExtensions,
+  type UpdateCheckResult
 } from './extensionRuntime';
 import { DownloadWidget } from './components/DownloadWidget';
 import { AgeGate } from './components/AgeGate';
@@ -110,6 +112,7 @@ export function App() {
   const [verified, setVerified] = useState<boolean>(() => sessionStorage.getItem(GATE_KEY) === '1');
   const extSnap = useExtensions();
   const [storeOpen, setStoreOpen] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [quickRepoUrl, setQuickRepoUrl] = useState('');
   const [installingUnified, setInstallingUnified] = useState(false);
   const [reloadHomeKey, setReloadHomeKey] = useState(0);
@@ -201,6 +204,23 @@ export function App() {
       void runSearch(initialRoute.query, true);
     }
   }, [extSnap.hasInstalled]);
+
+  // Lazy background check for app release & extension updates
+  useEffect(() => {
+    if (!extSnap.ready) return;
+    let alive = true;
+    const t = window.setTimeout(() => {
+      checkForUpdates()
+        .then((res) => {
+          if (alive) setUpdateInfo(res);
+        })
+        .catch(() => {});
+    }, 1800);
+    return () => {
+      alive = false;
+      window.clearTimeout(t);
+    };
+  }, [extSnap.ready]);
 
   // Prefetch home immediately with 0ms SWR cache when an extension is installed
   useEffect(() => {
@@ -737,6 +757,7 @@ export function App() {
         query={query}
         partyMode={partyMode}
         missingSources={!extSnap.hasInstalled}
+        updatesCount={(updateInfo?.app.updateAvailable ? 1 : 0) + (updateInfo?.packages.length || 0)}
         onNavigate={handleNavigate}
         onSearch={runSearch}
         onLockGate={lockGate}
@@ -1294,6 +1315,8 @@ export function App() {
 
       <StoreModal
         open={storeOpen}
+        updateInfo={updateInfo}
+        onUpdateInfo={setUpdateInfo}
         onClose={() => setStoreOpen(false)}
         onChanged={() => {
           clearApiCaches();

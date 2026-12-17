@@ -16,6 +16,7 @@ import { toast } from 'sonner';
 import { clearApiCaches, playToySfx } from '../api';
 import {
   addOrRefreshRepo,
+  checkForUpdates,
   fetchRegistryIndex,
   installPackageFromRepo,
   installUnifiedRepoOneTap,
@@ -23,21 +24,25 @@ import {
   uninstallPackage,
   useExtensions,
   type RegistryRepoEntry,
-  type RepoPackage
+  type RepoPackage,
+  type UpdateCheckResult
 } from '../extensionRuntime';
 
 interface StoreModalProps {
   open: boolean;
+  updateInfo?: UpdateCheckResult | null;
+  onUpdateInfo?: (info: UpdateCheckResult) => void;
   onClose: () => void;
   onChanged: () => void;
 }
 
-export function StoreModal({ open, onClose, onChanged }: StoreModalProps) {
+export function StoreModal({ open, updateInfo, onUpdateInfo, onClose, onChanged }: StoreModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const { repos, packages } = useExtensions();
   const [repoInput, setRepoInput] = useState('');
   const [adding, setAdding] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [registryEntries, setRegistryEntries] = useState<RegistryRepoEntry[]>([]);
   const [loadingRegistry, setLoadingRegistry] = useState(false);
 
@@ -61,9 +66,27 @@ export function StoreModal({ open, onClose, onChanged }: StoreModalProps) {
 
   if (!open) return null;
 
+  const installedById = new Map(packages.map((p) => [p.id, p]));
   const installedIds = new Set(packages.map((p) => p.id));
+  const pkgUpdatesById = new Map((updateInfo?.packages || []).map((u) => [u.id, u]));
   const addedUrls = new Set(repos.map((r) => r.url));
   const availableRegistryEntries = registryEntries.filter((e) => !addedUrls.has(e.url));
+
+  async function handleCheckUpdates() {
+    if (checkingUpdates) return;
+    setCheckingUpdates(true);
+    playToySfx('pop');
+    try {
+      const res = await checkForUpdates();
+      onUpdateInfo?.(res);
+      const count = (res.app.updateAvailable ? 1 : 0) + res.packages.length;
+      toast(count > 0 ? `${count} update${count === 1 ? '' : 's'} ready!` : 'Everything is up to date!');
+    } catch (err) {
+      toast(`Update check failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setCheckingUpdates(false);
+    }
+  }
 
   async function handleAddRepo(e: FormEvent) {
     e.preventDefault();
@@ -155,20 +178,55 @@ export function StoreModal({ open, onClose, onChanged }: StoreModalProps) {
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              playToySfx('pop');
-              onClose();
-            }}
-            aria-label="Close store"
-            className="retro-btn cursor-pointer rounded-xl bg-[#ff5a79] p-1.5 text-white"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={checkingUpdates}
+              onClick={() => void handleCheckUpdates()}
+              title="Check for app & extension updates"
+              className="retro-btn font-display inline-flex cursor-pointer items-center gap-1 rounded-xl bg-white px-2.5 py-1.5 text-xs font-bold text-[#2b2038] disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${checkingUpdates ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">Check Updates</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                playToySfx('pop');
+                onClose();
+              }}
+              aria-label="Close store"
+              className="retro-btn cursor-pointer rounded-xl bg-[#ff5a79] p-1.5 text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
+          {updateInfo?.app.updateAvailable && updateInfo.app.latestVersion && (
+            <div className="retro-card flex flex-col justify-between gap-3 rounded-2xl bg-[#ffd166] p-3.5 sm:flex-row sm:items-center">
+              <div className="space-y-0.5">
+                <span className="font-display text-sm font-bold text-[#2b2038]">
+                  LustWave v{updateInfo.app.latestVersion} is out!
+                </span>
+                <p className="text-xs font-bold text-[#2b2038]/80">
+                  Running v{updateInfo.app.currentVersion}. Grab the latest EXE or APK from GitHub Releases.
+                </p>
+              </div>
+              {updateInfo.app.releaseUrl && (
+                <a
+                  href={updateInfo.app.releaseUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="retro-btn font-display inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#ff5a79] px-3.5 py-2 text-xs font-bold text-white"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Open Release</span>
+                </a>
+              )}
+            </div>
+          )}
           <form onSubmit={handleAddRepo} className="flex flex-col gap-2 sm:flex-row">
             <input
               type="url"
@@ -303,7 +361,9 @@ export function StoreModal({ open, onClose, onChanged }: StoreModalProps) {
 
               <div className="space-y-2">
                 {repo.packages.map((pkg) => {
-                  const isInstalled = installedIds.has(pkg.id);
+                  const instPkg = installedById.get(pkg.id);
+                  const isInstalled = Boolean(instPkg);
+                  const pendingUpdate = pkgUpdatesById.get(pkg.id);
                   const isBusy = busyKey === `pkg:${pkg.id}`;
                   return (
                     <div
@@ -317,8 +377,13 @@ export function StoreModal({ open, onClose, onChanged }: StoreModalProps) {
                           />
                           <span className="font-display truncate text-xs font-bold">{pkg.name}</span>
                           <span className="rounded bg-[#2b2038] px-1.5 py-0.5 text-[10px] font-bold text-white">
-                            v{pkg.version}
+                            v{instPkg ? instPkg.version : pkg.version}
                           </span>
+                          {pendingUpdate && (
+                            <span className="rounded bg-[#ff5a79] px-1.5 py-0.5 text-[10px] font-extrabold text-white">
+                              v{pendingUpdate.latestVersion} available
+                            </span>
+                          )}
                           {pkg.sourcesCount && (
                             <span className="rounded bg-[#ffd166] px-1.5 py-0.5 text-[10px] font-extrabold text-[#2b2038]">
                               {pkg.sourcesCount} mirrors
@@ -336,9 +401,21 @@ export function StoreModal({ open, onClose, onChanged }: StoreModalProps) {
                         <button
                           type="button"
                           disabled={Boolean(busyKey)}
-                          onClick={() => void handleInstallPkg(repo.url, pkg)}
+                          onClick={async () => {
+                            await handleInstallPkg(repo.url, pkg);
+                            if (updateInfo) {
+                              onUpdateInfo?.({
+                                ...updateInfo,
+                                packages: updateInfo.packages.filter((u) => u.id !== pkg.id)
+                              });
+                            }
+                          }}
                           className={`retro-btn font-display inline-flex cursor-pointer items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-bold ${
-                            isInstalled ? 'bg-[#4cc9f0] text-[#2b2038]' : 'bg-[#2ec4b6] text-white'
+                            pendingUpdate
+                              ? 'bg-[#ff5a79] text-white'
+                              : isInstalled
+                                ? 'bg-[#4cc9f0] text-[#2b2038]'
+                                : 'bg-[#2ec4b6] text-white'
                           }`}
                         >
                           {isBusy ? (
@@ -348,7 +425,7 @@ export function StoreModal({ open, onClose, onChanged }: StoreModalProps) {
                           ) : (
                             <Download className="h-3.5 w-3.5" />
                           )}
-                          <span>{isInstalled ? 'Update' : 'Install'}</span>
+                          <span>{pendingUpdate ? 'Update Now' : isInstalled ? 'Reinstall' : 'Install'}</span>
                         </button>
                         {isInstalled && (
                           <button

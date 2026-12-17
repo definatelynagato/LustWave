@@ -25,6 +25,20 @@ android {
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
     }
+    signingConfigs {
+        create("release") {
+            val ksPath = System.getenv("LUSTWAVE_KEYSTORE_PATH")
+            val ksPass = System.getenv("LUSTWAVE_KEYSTORE_PASS")
+            val keyAliasVal = System.getenv("LUSTWAVE_KEY_ALIAS")
+            val keyPass = System.getenv("LUSTWAVE_KEY_PASS")
+            if (!ksPath.isNullOrBlank() && file(ksPath).exists() && !ksPass.isNullOrBlank() && !keyAliasVal.isNullOrBlank()) {
+                storeFile = file(ksPath)
+                storePassword = ksPass
+                keyAlias = keyAliasVal
+                keyPassword = keyPass ?: ksPass
+            }
+        }
+    }
     buildTypes {
         getByName("debug") {
             manifestPlaceholders["usesCleartextTraffic"] = "true"
@@ -39,7 +53,8 @@ android {
             }
         }
         getByName("release") {
-            signingConfig = signingConfigs.getByName("debug")
+            val relCfg = signingConfigs.getByName("release")
+            signingConfig = if (relCfg.storeFile != null) relCfg else signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

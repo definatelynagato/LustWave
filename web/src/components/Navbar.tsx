@@ -25,6 +25,7 @@ interface NavbarProps {
   query: string;
   partyMode: boolean;
   missingSources?: boolean;
+  updatesCount?: number;
   onNavigate: (tab: NavTab) => void;
   onSearch: (q: string) => void;
   onLockGate: () => void;
@@ -61,6 +62,7 @@ export function Navbar({
   query,
   partyMode,
   missingSources = false,
+  updatesCount = 0,
   onNavigate,
   onSearch,
   onLockGate,
@@ -266,13 +268,19 @@ export function Navbar({
           <button
             type="button"
             onClick={onOpenStore}
-            title="Open Source Repository Store"
+            title={updatesCount > 0 ? `${updatesCount} update${updatesCount === 1 ? '' : 's'} available` : 'Open Source Repository Store'}
             className="retro-btn font-display relative inline-flex cursor-pointer items-center gap-1 rounded-xl bg-[#4cc9f0] px-2.5 py-1.5 text-xs font-bold text-[#2b2038]"
           >
             <Store className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Store</span>
-            {missingSources && (
-              <span className="h-2 w-2 rounded-full border border-[#2b2038] bg-[#ff5a79]" aria-hidden="true" />
+            {updatesCount > 0 ? (
+              <span className="rounded-full border border-[#2b2038] bg-[#ff5a79] px-1.5 text-[10px] font-extrabold text-white">
+                {updatesCount}
+              </span>
+            ) : (
+              missingSources && (
+                <span className="h-2 w-2 rounded-full border border-[#2b2038] bg-[#ff5a79]" aria-hidden="true" />
+              )
             )}
           </button>
 

@@ -82,6 +82,29 @@ interface RustStoreSnapshot {
   hasInstalled: boolean;
   labels: Record<string, string>;
   cachedHome?: HomeResponse | null;
+  watched?: Record<string, boolean>;
+  sourceOverrides?: Record<string, string>;
+}
+
+export interface AppUpdateInfo {
+  currentVersion: string;
+  latestVersion?: string | null;
+  releaseUrl?: string | null;
+  updateAvailable: boolean;
+}
+
+export interface PkgUpdateInfo {
+  id: string;
+  repoUrl: string;
+  name: string;
+  installedVersion: string;
+  latestVersion: string;
+  pkg: RepoPackage;
+}
+
+export interface UpdateCheckResult {
+  app: AppUpdateInfo;
+  packages: PkgUpdateInfo[];
 }
 
 export const isTauriApp = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -217,11 +240,21 @@ let snapshot: ExtensionSnapshot = {
   ready: storeReady
 };
 
+function mergeJsonStorage(key: string, incoming?: Record<string, unknown> | null) {
+  if (!incoming || !Object.keys(incoming).length || typeof localStorage === 'undefined') return;
+  try {
+    const cur = JSON.parse(localStorage.getItem(key) || '{}') as Record<string, unknown>;
+    localStorage.setItem(key, JSON.stringify({ ...incoming, ...cur }));
+  } catch {}
+}
+
 function applyRustSnapshot(snap: RustStoreSnapshot) {
   reposState = snap.repos || [];
   pkgsState = snap.packages || [];
   labelsState = snap.labels || {};
   rustCachedHome = snap.cachedHome || null;
+  mergeJsonStorage('lustwave.watched', snap.watched);
+  mergeJsonStorage('lustwave.sourceOverrides.v1', snap.sourceOverrides);
   storeReady = true;
   snapshot = {
     repos: reposState,
@@ -643,6 +676,62 @@ export async function uninstallPackage(pkgId: string) {
   resetBrowserWorker();
   clearCachedHome();
   rebuildBrowserSnapshot();
+}
+
+export function syncWatchedEpisode(epId: string) {
+  if (isTauriApp()) {
+    void invoke('ext_mark_watched', { epId }).catch(() => {});
+  }
+}
+
+export function syncSourceOverride(itemId: string, source: string | null) {
+  if (isTauriApp()) {
+    void invoke('ext_set_source_override', { itemId, source }).catch(() => {});
+  }
+}
+
+function isNewerSemver(candidate: string, current: string): boolean {
+  const parse = (v: string) =>
+    v.trim().replace(/^v/i, '').split(/[.\-+]/).slice(0, 3).map((n) => parseInt(n, 10) || 0);
+  const a = parse(candidate);
+  const b = parse(current);
+  for (let i = 0; i < 3; i++) {
+    if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
+  }
+  return false;
+}
+
+export async function checkForUpdates(): Promise<UpdateCheckResult> {
+  if (isTauriApp()) {
+    const res = await invoke<UpdateCheckResult & { snapshot?: RustStoreSnapshot }>('ext_check_updates');
+    if (res.snapshot) applyRustSnapshot(res.snapshot);
+    return { app: res.app, packages: res.packages || [] };
+  }
+
+  const pkgUpdates: PkgUpdateInfo[] = [];
+  const installedMap = new Map(pkgsState.map((p) => [p.id, p]));
+  for (const r of [...reposState]) {
+    try {
+      const refreshed = await addOrRefreshRepo(r.url);
+      for (const pkg of refreshed.packages) {
+        const inst = installedMap.get(pkg.id);
+        if (inst && isNewerSemver(pkg.version, inst.version)) {
+          pkgUpdates.push({
+            id: pkg.id,
+            repoUrl: refreshed.url,
+            name: pkg.name,
+            installedVersion: inst.version,
+            latestVersion: pkg.version,
+            pkg
+          });
+        }
+      }
+    } catch {}
+  }
+  return {
+    app: { currentVersion: '1.0.0', latestVersion: null, releaseUrl: null, updateAvailable: false },
+    packages: pkgUpdates
+  };
 }
 
 export async function removeRepo(repoUrl: string) {

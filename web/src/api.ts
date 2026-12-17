@@ -4,7 +4,8 @@ import {
   getCachedProxyBase,
   getMirrorDisplayName,
   isTauriApp,
-  readCachedHome
+  readCachedHome,
+  syncSourceOverride
 } from './extensionRuntime';
 import type { DownloadTask, Episode, HomeResponse, MediaDetail, MediaItem, SearchResponse, VideoStream } from './types';
 
@@ -27,12 +28,14 @@ export function saveSourceOverride(id: string, source: string) {
   const cur = getSavedSourceOverrides();
   cur[id] = source;
   localStorage.setItem(OVERRIDES_KEY, JSON.stringify(cur));
+  syncSourceOverride(id, source);
 }
 
 export function clearSavedSourceOverride(id: string) {
   const cur = getSavedSourceOverrides();
   delete cur[id];
   localStorage.setItem(OVERRIDES_KEY, JSON.stringify(cur));
+  syncSourceOverride(id, null);
 }
 
 export function buildStreamProxyUrl(sourceHint: string | null | undefined, rawUrl: string): string {

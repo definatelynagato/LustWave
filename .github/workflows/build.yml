@@ -24,9 +24,9 @@ jobs:
     name: Windows x64 Portable (EXE)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: 'npm'
@@ -57,7 +57,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist-release | Out-Null
           Copy-Item web/src-tauri/target/release/LustWave.exe dist-release/LustWave.exe -Force
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: LustWave-Windows-Portable
           path: dist-release/LustWave.exe
@@ -67,15 +67,15 @@ jobs:
     name: Android Universal R8 (APK)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: 'npm'
           cache-dependency-path: web/package-lock.json
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '21'
@@ -133,7 +133,22 @@ jobs:
           cd web
           npm ci
 
+      - name: Decode Android Release Keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            KS_PATH="${{ github.workspace }}/web/src-tauri/gen/android/app/lustwave-release.jks"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KS_PATH"
+            echo "LUSTWAVE_KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
+            echo "Decoded release keystore ($KS_PATH)"
+          fi
+
       - name: Build Universal R8 APK (Rust + QuickJS + Tauri + Gradle)
+        env:
+          LUSTWAVE_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          LUSTWAVE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          LUSTWAVE_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           cd web
           npx tauri android build --apk
@@ -143,7 +158,7 @@ jobs:
           mkdir -p dist-release
           cp web/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk dist-release/LustWave.apk
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: LustWave-Android-Universal
           path: dist-release/LustWave.apk
@@ -155,9 +170,9 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.publish_release)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: LustWave-*
           path: release-assets

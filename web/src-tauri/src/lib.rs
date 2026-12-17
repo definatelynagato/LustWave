@@ -280,6 +280,28 @@ fn ext_clear_home_cache(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn ext_mark_watched(app: AppHandle, ep_id: String) -> Result<(), String> {
+    let dir = store_root(&app)?;
+    store::mark_watched(&dir, &ep_id)
+}
+
+#[tauri::command]
+fn ext_set_source_override(app: AppHandle, item_id: String, source: Option<String>) -> Result<(), String> {
+    let dir = store_root(&app)?;
+    store::set_source_override(&dir, &item_id, source.as_deref())
+}
+
+#[tauri::command]
+async fn ext_check_updates(
+    app: AppHandle,
+    state: TauriState<'_, Arc<AppState>>,
+) -> Result<store::UpdateCheckResult, String> {
+    let dir = store_root(&app)?;
+    let ver = app.package_info().version.to_string();
+    Ok(store::check_for_updates(&state.client, &dir, &ver).await)
+}
+
+#[tauri::command]
 async fn ext_call(
     app: AppHandle,
     state: TauriState<'_, Arc<AppState>>,
@@ -939,6 +961,9 @@ pub fn run() {
             ext_uninstall_pkg,
             ext_remove_repo,
             ext_clear_home_cache,
+            ext_mark_watched,
+            ext_set_source_override,
+            ext_check_updates,
             ext_call
         ])
         .setup(move |_app| {

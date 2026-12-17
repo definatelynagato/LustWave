@@ -3,7 +3,7 @@ import confetti from 'canvas-confetti';
 import { ArrowLeft, Check, Clock, Eye, Film, Loader2, Play, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, buildCoverCandidates, mirrorLabel, playToySfx } from '../api';
-import { useProxyBase } from '../extensionRuntime';
+import { syncWatchedEpisode, useProxyBase } from '../extensionRuntime';
 import type { Episode, MediaDetail, MediaItem } from '../types';
 import { RowCarousel } from './RowCarousel';
 
@@ -26,6 +26,7 @@ function markWatched(epId: string) {
     map[epId] = true;
     localStorage.setItem(WATCHED_KEY, JSON.stringify(map));
   } catch {}
+  syncWatchedEpisode(epId);
 }
 
 function EpisodeThumb({ ep, fallbacks }: { ep: Episode; fallbacks: string[] }) {
