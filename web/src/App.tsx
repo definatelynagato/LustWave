@@ -42,6 +42,7 @@ import {
 import {
   addOrRefreshRepo,
   checkForUpdates,
+  fetchRegistryIndex,
   installPackageFromRepo,
   installUnifiedRepoOneTap,
   useExtensions,
@@ -113,6 +114,7 @@ export function App() {
   const extSnap = useExtensions();
   const [storeOpen, setStoreOpen] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [unifiedLabel, setUnifiedLabel] = useState('13 Mirrors');
   const [quickRepoUrl, setQuickRepoUrl] = useState('');
   const [installingUnified, setInstallingUnified] = useState(false);
   const [reloadHomeKey, setReloadHomeKey] = useState(0);
@@ -205,7 +207,7 @@ export function App() {
     }
   }, [extSnap.hasInstalled]);
 
-  // Lazy background check for app release & extension updates
+  // Lazy background check for app release & extension updates + live registry label
   useEffect(() => {
     if (!extSnap.ready) return;
     let alive = true;
@@ -215,12 +217,21 @@ export function App() {
           if (alive) setUpdateInfo(res);
         })
         .catch(() => {});
-    }, 1800);
+      if (!extSnap.hasInstalled) {
+        fetchRegistryIndex()
+          .then((entries) => {
+            const u = entries.find((e) => e.id === 'unified-repo') || entries[0];
+            const m = u?.subtitle?.match(/(\d+\s*mirrors?)/i);
+            if (alive && m) setUnifiedLabel(m[1]);
+          })
+          .catch(() => {});
+      }
+    }, 600);
     return () => {
       alive = false;
       window.clearTimeout(t);
     };
-  }, [extSnap.ready]);
+  }, [extSnap.ready, extSnap.hasInstalled]);
 
   // Prefetch home immediately with 0ms SWR cache when an extension is installed
   useEffect(() => {
@@ -267,11 +278,11 @@ export function App() {
     setInstallingUnified(true);
     playToySfx('pop');
     try {
-      await installUnifiedRepoOneTap();
+      const pkg = await installUnifiedRepoOneTap();
       clearApiCaches();
       playToySfx('fanfare');
       confetti({ particleCount: 90, spread: 80, origin: { y: 0.6 } });
-      toast('Unified Repo installed! Loading all 8 mirrors...');
+      toast(`Unified Repo installed! Loading all ${pkg.sourcesCount || 13} mirrors...`);
       setReloadHomeKey((k) => k + 1);
     } catch (e) {
       toast(`Failed to install Unified Repo: ${e instanceof Error ? e.message : String(e)}`);
@@ -794,7 +805,7 @@ export function App() {
                   </h1>
                   <p className="mx-auto max-w-lg text-xs font-bold text-[#2b2038]/75 sm:text-sm">
                     LustWave ships clean with zero built-in sites. Install the official{' '}
-                    <span className="font-extrabold text-[#ff5a79]">Unified Repo</span> (8 mirrors in one pack) or paste your own repository URL below.
+                    <span className="font-extrabold text-[#ff5a79]">Unified Repo</span> ({unifiedLabel.toLowerCase()} in one pack) or paste your own repository URL below.
                   </p>
                 </div>
 
@@ -810,7 +821,7 @@ export function App() {
                     ) : (
                       <Download className="h-4 w-4" />
                     )}
-                    <span>{installingUnified ? 'Installing Unified Repo...' : 'Install Unified Repo (8 Mirrors)'}</span>
+                    <span>{installingUnified ? 'Installing Unified Repo...' : `Install Unified Repo (${unifiedLabel})`}</span>
                   </button>
 
                   <button

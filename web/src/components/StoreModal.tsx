@@ -61,6 +61,9 @@ export function StoreModal({ open, updateInfo, onUpdateInfo, onClose, onChanged 
       .then((entries) => alive && setRegistryEntries(entries))
       .catch(() => {})
       .finally(() => alive && setLoadingRegistry(false));
+    checkForUpdates()
+      .then((res) => alive && onUpdateInfo?.(res))
+      .catch(() => {});
     return () => { alive = false; };
   }, [open]);
 
