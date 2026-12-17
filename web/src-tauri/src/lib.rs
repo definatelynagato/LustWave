@@ -147,14 +147,6 @@ fn store_root(app: &AppHandle) -> Result<PathBuf, String> {
         .map_err(|e| format!("app_data_dir error: {}", e))
 }
 
-fn make_proxy_url(proxy_base: &str, source_code: &str, raw_url: &str) -> String {
-    let qs = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("src", source_code)
-        .append_pair("url", raw_url)
-        .finish();
-    format!("{}?{}", proxy_base, qs)
-}
-
 fn annotate_video_streams(proxy_base: &str, val: &mut serde_json::Value) {
     let Some(streams) = val.get_mut("streams").and_then(|s| s.as_array_mut()) else {
         return;

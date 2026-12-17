@@ -1,16 +1,11 @@
 use base64::{engine::general_purpose::STANDARD as B64_STD, Engine as _};
 use rquickjs::{
-    context::EvalOptions,
-    function::Async,
+    function::{Async, Func},
     AsyncContext, AsyncRuntime, CatchResultExt, CaughtError, Ctx, Error as QjsError, Function,
-    Func, Promise, Result as QjsResult,
+    Promise, Result as QjsResult,
 };
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::HashMap,
-    sync::{Arc, OnceLock},
-    time::Duration,
-};
+use std::{collections::HashMap, sync::OnceLock, time::Duration};
 use tokio::sync::Mutex as AsyncMutex;
 
 const DEFAULT_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -474,7 +469,7 @@ fn build_bootstrap_script(ext_code: &str) -> String {
     )
 }
 
-fn format_caught_error(ctx: &Ctx<'_>, err: CaughtError<'_>) -> String {
+fn format_caught_error<'a>(ctx: &Ctx<'a>, err: CaughtError<'a>) -> String {
     match err {
         CaughtError::Exception(ex) => {
             let msg = ex.message().unwrap_or_default();
