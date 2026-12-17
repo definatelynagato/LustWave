@@ -193,7 +193,8 @@ async fn fetch_text(client: &reqwest::Client, url_str: &str, timeout_secs: u64) 
     if !res.status().is_success() {
         return Err(format!("HTTP {} fetching {}", res.status().as_u16(), url_str));
     }
-    res.text().await.map_err(|e| e.to_string())
+    let txt = res.text().await.map_err(|e| e.to_string())?;
+    Ok(txt.trim_start_matches('\u{feff}').to_string())
 }
 
 fn resolve_entry_url(base_url: &str, entry: &str) -> String {
