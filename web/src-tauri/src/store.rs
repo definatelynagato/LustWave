@@ -530,12 +530,14 @@ pub async fn check_for_updates(
             .await
         {
             if res.status().is_success() {
-                if let Ok(parsed) = res.json::<GhReleaseResp>().await {
-                    if let Some(tag) = parsed.tag_name {
-                        let clean = tag.trim().trim_start_matches(['v', 'V']).to_string();
-                        info.update_available = is_newer_version(&clean, current_app_version);
-                        info.latest_version = Some(clean);
-                        info.release_url = parsed.html_url;
+                if let Ok(txt) = res.text().await {
+                    if let Ok(parsed) = serde_json::from_str::<GhReleaseResp>(&txt) {
+                        if let Some(tag) = parsed.tag_name {
+                            let clean = tag.trim().trim_start_matches(['v', 'V']).to_string();
+                            info.update_available = is_newer_version(&clean, current_app_version);
+                            info.latest_version = Some(clean);
+                            info.release_url = parsed.html_url;
+                        }
                     }
                 }
             }
